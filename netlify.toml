@@ -4,28 +4,38 @@
 
 [[redirects]]
   from = "/api/ping"
-  to = "/.netlify/functions/api-proxy?action=ping"
+  to = "/.netlify/functions/api-proxy"
   status = 200
+  [redirects.headers]
+    X-Action = "ping"
 
 [[redirects]]
   from = "/api/public_stats"
-  to = "/.netlify/functions/api-proxy?action=public_stats"
+  to = "/.netlify/functions/api-proxy"
   status = 200
+  [redirects.headers]
+    X-Action = "public_stats"
 
 [[redirects]]
   from = "/api/summary"
-  to = "/.netlify/functions/api-proxy?action=summary"
+  to = "/.netlify/functions/api-proxy"
   status = 200
+  [redirects.headers]
+    X-Action = "summary"
 
 [[redirects]]
   from = "/api/transactions"
-  to = "/.netlify/functions/api-proxy?action=transactions"
+  to = "/.netlify/functions/api-proxy"
   status = 200
+  [redirects.headers]
+    X-Action = "transactions"
 
 [[redirects]]
   from = "/api/verify"
-  to = "/.netlify/functions/api-proxy?action=verify"
+  to = "/.netlify/functions/api-proxy"
   status = 200
+  [redirects.headers]
+    X-Action = "verify"
 
 [[redirects]]
   from = "/webhook/bank"

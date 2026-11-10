@@ -30,7 +30,8 @@ exports.handler = async function(event, context) {
   const appsScriptUrl = process.env.APPS_SCRIPT_URL;
   const clientSecret = process.env.DASHBOARD_SECRET || '';
   const upstreamSecret = process.env.WEBHOOK_SECRET_KEY || '';
-  const action = event.queryStringParameters?.action || 'summary';
+  // Priority: header X-Action (from Netlify redirect) > query param > default
+  const action = header(event, 'x-action') || event.queryStringParameters?.action || 'summary';
   const isPublic = action === 'public_stats' || action === 'ping';
 
   if (!appsScriptUrl || !upstreamSecret) {
