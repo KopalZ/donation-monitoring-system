@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Donation Monitoring & Transparency System — Beasiswa IKA UPI</title>
-  <meta name="description" content="Sistem Pemantauan dan Transparansi Donasi Beasiswa Alumni UPI dengan Integrasi Notifikasi Bank BCA, Mandiri, BNI, BRI, BSI dan Google Sheets">
+  <meta name="description" content="Sistem Pemantauan dan Transparansi Donasi Beasiswa Alumni UPI dengan Integrasi Notifikasi Bank BCA, Mandiri, BNI, BRI, BSI, Bank Jago dan Google Sheets">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -146,7 +146,7 @@
               <div class="card-header">
                 <div>
                   <h3 class="card-title">🏦 Distribusi Donasi per Bank</h3>
-                  <div class="card-subtitle">BCA, Mandiri, BNI, BRI, BSI</div>
+                  <div class="card-subtitle">BCA, Mandiri, BNI, BRI, BSI, Bank Jago</div>
                 </div>
               </div>
               <div class="chart-wrapper">
@@ -385,15 +385,15 @@
               </div>
 
               <div class="form-group">
-                <label for="inputApiUrl">URL Google Apps Script Web App (Exec URL):</label>
-                <input type="text" id="inputApiUrl" class="form-input" style="width: 100%;" placeholder="https://script.google.com/macros/s/.../exec">
-                <small>Dihasilkan setelah melakukan Deploy > New Deployment > Web App di Google Apps Script.</small>
+                <label for="inputApiUrl">URL Backend Netlify (Root URL Situs):</label>
+                <input type="text" id="inputApiUrl" class="form-input" style="width: 100%;" placeholder="https://nama-situs.netlify.app">
+                <small>Gunakan root URL situs Netlify, bukan URL Apps Script dan bukan <code>/api/...</code>. Proxy Netlify yang meneruskan request ke Apps Script.</small>
               </div>
 
               <div class="form-group">
-                <label for="inputSecretKey">Webhook Secret Key (Opsional):</label>
-                <input type="password" id="inputSecretKey" class="form-input" style="width: 100%;" placeholder="Kunci rahasia webhook...">
-                <small>Cocokkan dengan <code>WEBHOOK_SECRET_KEY</code> pada Script Properties Apps Script.</small>
+                <label for="inputSecretKey">Secret Key Backend (Wajib untuk Mode LIVE):</label>
+                <input type="password" id="inputSecretKey" class="form-input" style="width: 100%;" placeholder="Kunci rahasia backend...">
+                <small>Isi dengan <code>DASHBOARD_SECRET</code> dari environment Netlify. Nilai ini berbeda dari <code>WEBHOOK_SECRET_KEY</code> milik Apps Script.</small>
               </div>
 
               <div style="display: flex; gap: 10px; margin-top: 20px;">

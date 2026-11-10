@@ -14,10 +14,13 @@ var WebhookService = (function() {
    */
   function authorizeRequest(e) {
     var configuredSecret = getConfigProperty(CONFIG.PROP_KEYS.WEBHOOK_SECRET_KEY);
-    
-    // If no secret is configured, allow requests in development mode
+
+    // Fail closed: tanpa secret terkonfigurasi, semua akses ditolak.
     if (!configuredSecret) {
-      return { authorized: true };
+      return {
+        authorized: false,
+        message: 'Unauthorized: WEBHOOK_SECRET_KEY belum dikonfigurasi.'
+      };
     }
 
     var providedSecret = null;

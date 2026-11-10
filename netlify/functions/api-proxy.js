@@ -4,12 +4,17 @@
  * and eliminating browser CORS complications.
  */
 
+function header(event, name) {
+  const headers = event.headers || {};
+  return headers[name] || headers[name.toLowerCase()] || headers[name.toUpperCase()] || '';
+}
+
 exports.handler = async function(event, context) {
-  // Set CORS headers
+  // CORS: same-origin by default; set URL env for the deployed dashboard origin.
   const headers = {
-    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Origin': process.env.URL || '*',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Webhook-Secret',
-    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Content-Type': 'application/json'
   };
 
@@ -17,34 +22,81 @@ exports.handler = async function(event, context) {
     return { statusCode: 200, headers, body: '' };
   }
 
-  const appsScriptUrl = process.env.APPS_SCRIPT_URL;
-  const apiKey = process.env.WEBHOOK_SECRET_KEY || '';
+  const isPost = event.httpMethod === 'POST';
+  if (event.httpMethod !== 'GET' && !isPost) {
+    return { statusCode: 405, headers, body: JSON.stringify({ success: false, error: 'METHOD_NOT_ALLOWED' }) };
+  }
 
-  if (!appsScriptUrl) {
+  const appsScriptUrl = process.env.APPS_SCRIPT_URL;
+  const clientSecret = process.env.DASHBOARD_SECRET || '';
+  const upstreamSecret = process.env.WEBHOOK_SECRET_KEY || '';
+  const action = event.queryStringParameters?.action || 'summary';
+  const isPublic = action === 'public_stats' || action === 'ping';
+
+  if (!appsScriptUrl || !upstreamSecret) {
     return {
-      statusCode: 200,
+      statusCode: 503,
       headers,
       body: JSON.stringify({
-        success: true,
-        mode: 'fallback_mock',
-        message: 'APPS_SCRIPT_URL environment variable is not configured. Running in demo mode.'
+        success: false,
+        error: 'CONFIG_MISSING',
+        message: 'APPS_SCRIPT_URL dan WEBHOOK_SECRET_KEY wajib dikonfigurasi di Netlify.'
       })
     };
   }
 
+  if (isPost && action !== 'verify') {
+    return { statusCode: 405, headers, body: JSON.stringify({ success: false, error: 'METHOD_NOT_ALLOWED' }) };
+  }
+
+  // Public actions may only use sanitized aggregates. Everything else requires auth.
+  if (!isPublic) {
+    if (!clientSecret) {
+      return {
+        statusCode: 503,
+        headers,
+        body: JSON.stringify({
+          success: false,
+          error: 'CONFIG_MISSING',
+          message: 'DASHBOARD_SECRET environment variable is not configured.'
+        })
+      };
+    }
+    const authHeader = header(event, 'authorization');
+    const provided = header(event, 'x-webhook-secret') ||
+      (authHeader.indexOf('Bearer ') === 0 ? authHeader.substring(7) : '');
+    if (!provided || provided !== clientSecret) {
+      return {
+        statusCode: 401,
+        headers,
+        body: JSON.stringify({
+          success: false,
+          error: 'UNAUTHORIZED',
+          message: 'Missing or invalid dashboard secret.'
+        })
+      };
+    }
+  }
+
   try {
-    const action = event.queryStringParameters?.action || 'summary';
     const targetUrl = new URL(appsScriptUrl);
     targetUrl.searchParams.set('action', action);
-    if (apiKey) targetUrl.searchParams.set('api_key', apiKey);
+    targetUrl.searchParams.set('api_key', upstreamSecret);
 
     // Forward additional parameters
     if (event.queryStringParameters?.bank) targetUrl.searchParams.set('bank', event.queryStringParameters.bank);
     if (event.queryStringParameters?.status) targetUrl.searchParams.set('status', event.queryStringParameters.status);
 
-    const response = await fetch(targetUrl.toString(), {
-      method: 'GET'
-    });
+    const fetchOptions = {
+      method: isPost ? 'POST' : 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Webhook-Secret': upstreamSecret
+      }
+    };
+    if (isPost) fetchOptions.body = event.body;
+
+    const response = await fetch(targetUrl.toString(), fetchOptions);
 
     const data = await response.text();
 

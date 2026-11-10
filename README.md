@@ -161,13 +161,14 @@ donation-monitoring-system/
 
 ## 5. Panduan Setup Google Sheets
 
-Sistem membutuhkan satu file Google Spreadsheet yang berfungsi sebagai basis data.
+Sistem membutuhkan satu file Google Spreadsheet **TEST** yang berfungsi sebagai basis data. Jangan gunakan spreadsheet produksi untuk demonstrasi.
 
 ### Langkah Inisialisasi:
-1. Buat Google Spreadsheet baru di Google Drive Anda (beri nama misalnya: `Database Donasi Beasiswa IKA UPI`).
+1. Buat Google Spreadsheet baru di Google Drive Anda (beri nama misalnya: `Database Donasi Beasiswa IKA UPI - TEST`).
 2. Salin **Spreadsheet ID** dari URL browser:
    `https://docs.google.com/spreadsheets/d/`**`1XXXXXXXXXXXXXXXXXXXXXXXXXXXXX`**`/edit`
-3. Sistem menyediakan fungsi inisialisasi otomatis (`setupSpreadsheet()`) di `Code.gs` yang akan membuat dan memformat 3 tab berikut secara otomatis:
+3. Simpan ID tersebut di Script Properties sebagai `SPREADSHEET_ID_TEST` dan set `APP_ENV=TEST`. TEST tidak memiliki fallback ke spreadsheet produksi.
+4. Sistem menyediakan fungsi inisialisasi otomatis (`setupSpreadsheet()`) di `Code.gs` yang akan membuat dan memformat 4 tab berikut secara otomatis:
 
 ### Struktur Tab & Kolom:
 
@@ -176,7 +177,7 @@ Menampung seluruh riwayat transaksi perbankan.
 | Kolom | Nama Field | Tipe Data | Keterangan |
 |---|---|---|---|
 | A | `transaction_id` | String | ID unik (contoh: `BCA-20261110-001`) |
-| B | `bank` | String | Bank asal (`BCA`, `Mandiri`, `BNI`, `BRI`, `BSI`) |
+| B | `bank` | String | Bank asal (`BCA`, `Mandiri`, `BNI`, `BRI`, `BSI`, `Bank Jago`) |
 | C | `transaction_date` | ISO Date | Waktu transaksi dilakukan menurut bank |
 | D | `received_at` | ISO Date | Waktu transaksi dicatat oleh sistem |
 | E | `transaction_type` | Enum | `CREDIT` (Dana Masuk) atau `DEBIT` (Penyaluran) |
@@ -192,7 +193,7 @@ Menampung seluruh riwayat transaksi perbankan.
 Daftar pengirim resmi dan status parser perbankan.
 | Kolom | Nama Field | Contoh Nilai |
 |---|---|---|
-| A | `bank_name` | `BCA`, `Mandiri`, `BNI`, `BRI`, `BSI` |
+| A | `bank_name` | `BCA`, `Mandiri`, `BNI`, `BRI`, `BSI`, `Bank Jago` |
 | B | `sender_email` | `e-rate@bca.co.id, informasi@klikbca.com` |
 | C | `enabled` | `TRUE` |
 | D | `parser_version` | `1.0.0` |
@@ -206,6 +207,9 @@ Agregasi harian untuk kecepatan rendering grafik tanpa membebani pembacaan tabel
 | C | `total_incoming` | Total dana donasi masuk (Kredit) dalam Rupiah |
 | D | `total_outgoing` | Total dana keluar/penyaluran (Debet) dalam Rupiah |
 | E | `net_amount` | Selisih kas bersih harian (`incoming - outgoing`) |
+
+#### Tab 4: `Processing Logs`
+Audit trail pemrosesan email tanpa menyimpan data pribadi mentah.
 
 ---
 
@@ -238,19 +242,20 @@ Agar Google Apps Script dapat memindai email notifikasi transaksi perbankan:
    - `Code.gs`
 3. Buka menu **Project Settings** (ikon gerigi di bilah kiri) -> Gulir ke bawah ke bagian **Script Properties**.
 4. Tambahkan properti konfigurasi berikut:
-   - `SPREADSHEET_ID`: Masukkan ID Spreadsheet yang Anda buat di Langkah 5.
+   - `APP_ENV`: `TEST` untuk demonstrasi. Jangan set `PRODUCTION` selama pengujian.
+   - `SPREADSHEET_ID_TEST`: ID Spreadsheet TEST yang Anda buat di Langkah 5. Wajib diisi; TEST tidak akan fallback ke spreadsheet produksi.
    - `MANAGEMENT_EMAILS`: Email penerima notifikasi pengurus (pisahkan dengan koma jika lebih dari satu, contoh: `ketua@alumni-upi.org,bendahara@alumni-upi.org`).
-   - `WEBHOOK_SECRET_KEY`: Masukkan kata kunci rahasia untuk memproteksi endpoint webhook (contoh: `upi_donation_secret_2026`).
+   - `WEBHOOK_SECRET_KEY`: String acak panjang. Tidak ada default secret di kode; semua endpoint baca dan webhook akan menolak akses jika properti ini kosong.
 5. Jalankan fungsi inisialisasi:
    - Di editor kode, pilih fungsi `setupSpreadsheet` pada dropdown fungsi atas, lalu klik tombol **Run**.
-   - Buka Spreadsheet Anda, pastikan ketiga tab (`Transactions`, `Bank Configuration`, `Daily Summary`) telah terbuat rapi lengkap dengan pewarnaan header dan format mata uang Rupiah.
+   - Buka Spreadsheet Anda, pastikan keempat tab (`Transactions`, `Bank Configuration`, `Daily Summary`, `Processing Logs`) telah terbuat rapi lengkap dengan pewarnaan header dan format mata uang Rupiah.
 6. Publikasikan sebagai Web App:
    - Klik tombol **Deploy** di pojok kanan atas -> Pilih **New deployment**.
    - Klik ikon gerigi di samping *Select type* -> Pilih **Web app**.
    - Isi konfigurasi:
      * **Description**: `Donation Monitoring API v1.0`
      * **Execute as**: `Me (email Anda)`
-     * **Who has access**: `Anyone` (agar Netlify Dashboard dan sistem webhook dapat mengirimkan permintaan; keamanan diatur menggunakan token rahasia).
+     * **Who has access**: `Anyone` (agar Netlify dapat memanggil Web App). Endpoint `summary`, `transactions`, dan `webhook` tetap mewajibkan `WEBHOOK_SECRET_KEY`; hanya `public_stats` dan `ping` yang publik.
    - Klik **Deploy**.
    - Salin **Web App URL** (berakhir dengan `/exec`).
 
@@ -307,8 +312,15 @@ netlify deploy --prod
    - **Functions directory**: `netlify/functions`
 5. Masuk ke **Site configuration** -> **Environment variables**, tambahkan variabel berikut:
    - `APPS_SCRIPT_URL`: Masukkan URL Web App Google Apps Script Anda (`https://script.google.com/macros/s/.../exec`).
-   - `WEBHOOK_SECRET_KEY`: Masukkan token rahasia yang sama dengan yang didaftarkan di Script Properties.
-6. Klik **Deploy Site**. Dashboard kini dapat diakses secara publik dan aman!
+   - `DASHBOARD_SECRET`: Token acak untuk autentikasi browser -> Netlify Functions. Nilai ini yang dimasukkan pada menu **Integrasi & Panduan** di dashboard.
+   - `WEBHOOK_SECRET_KEY`: Token acak untuk autentikasi Netlify Functions -> Apps Script. Harus sama dengan Script Properties. Sebaiknya berbeda dari `DASHBOARD_SECRET`.
+   - `URL`: URL situs Netlify Anda (opsional, untuk membatasi CORS ke origin dashboard).
+6. Klik **Deploy Site**.
+7. Buka dashboard hasil deploy, masuk ke tab **Integrasi & Panduan**, lalu isi:
+   - **URL Backend**: root URL situs Netlify, misalnya `https://nama-situs.netlify.app` (bukan URL Apps Script dan bukan `/api/...`).
+   - **Secret Key Backend**: nilai `DASHBOARD_SECRET`.
+   - **Mode Aplikasi**: `Live`.
+8. Endpoint publik `public_stats` hanya mengembalikan agregat tanpa data pribadi. Endpoint `summary`, `transactions`, `verify`, dan webhook mewajibkan secret.
 
 ---
 
@@ -326,7 +338,7 @@ Pada tab Simulator, Anda dapat memilih beberapa skenario siap pakai:
 ```powershell
 curl -X POST "https://URL-NETLIFY-ANDA/webhook/bank" `
   -H "Content-Type: application/json" `
-  -H "X-Webhook-Secret: upi_donation_secret_2026" `
+  -H "X-Webhook-Secret: GANTI_DENGAN_SECRET_ANDA" `
   -d '{
     "bank": "BCA",
     "transaction_id": "BCA-MANUAL-001",
@@ -390,7 +402,11 @@ Sistem ini dirancang dengan prinsip kehati-hatian finansial (*financial prudence
    * Status awal seluruh notifikasi otomatis adalah `UNVERIFIED` (Belum Direkonsiliasi).
    * Notifikasi email berfungsi sebagai **peringatan operasional instan** agar pengurus mengetahui adanya dana masuk tanpa harus mengganggu Bendahara.
    * **Pengesahan finansial final** tetap merupakan hak dan tanggung jawab eksklusif Bendahara dengan melakukan pencocokan berkala terhadap rekening koran resmi bank.
-4. **Perlindungan Data Publik**: Endpoint data statistik publik (`?action=public_stats`) hanya menyajikan angka agregasi total dan persentase sebaran bank tanpa menyertakan riwayat rincian personal atau catatan transfer sensitif.
+4. **Perlindungan Data Publik**: Hanya endpoint `?action=public_stats` (dan `ping`) yang dapat diakses tanpa autentikasi; endpoint ini hanya menyajikan agregat tanpa riwayat transaksi, deskripsi, atau alias rekening. Endpoint `summary` dan `transactions` mewajibkan `WEBHOOK_SECRET_KEY`.
+5. **Dua Lapis Secret**: Browser hanya memegang `DASHBOARD_SECRET`; `WEBHOOK_SECRET_KEY` (Apps Script) tidak pernah dikirim ke browser. Netlify Functions memvalidasi `DASHBOARD_SECRET` lalu menyuntikkan `WEBHOOK_SECRET_KEY` ke Apps Script.
+6. **Fail Closed**: Tidak ada secret default di source code. Jika secret kosong, endpoint transaksi, dashboard, dan webhook menolak akses.
+7. **Isolasi Environment**: `APP_ENV=TEST` hanya boleh memakai `SPREADSHEET_ID_TEST`; tidak ada fallback ke spreadsheet produksi.
+8. **Mode LIVE**: Jika backend gagal, dashboard menampilkan status koneksi gagal dan tidak menampilkan data demo/localStorage.
 
 ---
 

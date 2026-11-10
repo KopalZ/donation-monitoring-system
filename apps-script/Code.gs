@@ -39,6 +39,10 @@ function doGet(e) {
         break;
 
       case 'transactions':
+        var txAuth = WebhookService.authorizeRequest(e);
+        if (!txAuth.authorized) {
+          return createJsonResponse({ success: false, error: 'UNAUTHORIZED', message: txAuth.message }, 401);
+        }
         var bankFilter = e.parameter.bank || 'ALL';
         var statusFilter = e.parameter.status || 'ALL';
         var limit = parseInt(e.parameter.limit || '100', 10);
@@ -57,6 +61,10 @@ function doGet(e) {
 
       case 'summary':
       default:
+        var summaryAuth = WebhookService.authorizeRequest(e);
+        if (!summaryAuth.authorized) {
+          return createJsonResponse({ success: false, error: 'UNAUTHORIZED', message: summaryAuth.message }, 401);
+        }
         responseData = {
           success: true,
           data: SpreadsheetService.getDashboardSummary(env)
@@ -188,7 +196,7 @@ function setupSpreadsheet() {
  */
 function testWebhookSimulation() {
   var mockEvent = {
-    parameter: { action: 'webhook' },
+    parameter: { action: 'webhook', key: getConfigProperty(CONFIG.PROP_KEYS.WEBHOOK_SECRET_KEY) },
     postData: {
       contents: JSON.stringify({
         bank: 'BCA',

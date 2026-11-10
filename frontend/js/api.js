@@ -60,7 +60,7 @@ const API = (function() {
     let totalAccumulated = 0;
     let donationsToday = 0;
     let totalIncomingCount = 0;
-    const bankBreakdown = { BRI: 0, JAGO: 0, BCA: 0, Mandiri: 0, BNI: 0, BSI: 0, OTHER: 0 };
+    const bankBreakdown = { BRI: 0, JAGO: 0, BCA: 0, MANDIRI: 0, BNI: 0, BSI: 0, OTHER: 0 };
     const statusCounts = { UNVERIFIED: 0, VERIFIED: 0, NEEDS_REVIEW: 0, REJECTED: 0 };
     const dailyTotals = {};
     const monthlyTotals = {};
@@ -102,7 +102,7 @@ const API = (function() {
       organization: 'Pengelola Beasiswa Ikatan Alumni UPI',
       environment: 'TEST (Sandbox Uji Rekening Pribadi)',
       timestamp: new Date().toISOString(),
-      mode: getConfig().mode,
+      mode: 'demo',
       kpi: {
         total_accumulated_donations: totalAccumulated,
         donations_today: donationsToday,
@@ -118,30 +118,97 @@ const API = (function() {
   }
 
   /**
+   * LIVE mode helpers. LIVE never falls back to local/demo data.
+   */
+  function isLiveMode(config) {
+    return config.mode === 'live';
+  }
+
+  function requireLiveConfig(config) {
+    if (!config.apiUrl) {
+      throw new Error('Mode LIVE membutuhkan URL Backend Netlify.');
+    }
+    if (!config.secretKey) {
+      throw new Error('Mode LIVE membutuhkan Secret Key backend.');
+    }
+  }
+
+  function liveHeaders(config) {
+    return {
+      'Content-Type': 'application/json',
+      'X-Webhook-Secret': config.secretKey || ''
+    };
+  }
+
+  function liveBase(config) {
+    let base = String(config.apiUrl || '').trim().replace(/\/+$/, '');
+    // Accept root URL, /api, /api/summary, or /webhook/bank.
+    base = base.replace(/\/api(\/[^/]*)?$/, '');
+    base = base.replace(/\/webhook\/bank$/, '');
+    return base;
+  }
+
+  function liveEndpoint(config, path, params) {
+    const url = new URL(liveBase(config) + path);
+    Object.keys(params || {}).forEach(key => {
+      if (params[key] !== undefined && params[key] !== '') {
+        url.searchParams.set(key, params[key]);
+      }
+    });
+    return url.toString();
+  }
+
+  async function readJsonResponse(resp) {
+    const text = await resp.text();
+    if (!text) return {};
+    try {
+      return JSON.parse(text);
+    } catch (e) {
+      throw new Error(`Respons backend bukan JSON (HTTP ${resp.status}).`);
+    }
+  }
+
+  function liveErrorMessage(json, status) {
+    if (json && json.message) return json.message;
+    if (json && json.errors && json.errors.length) return json.errors.join('; ');
+    if (json && json.error) return json.error;
+    return `Backend LIVE gagal (HTTP ${status}).`;
+  }
+
+  function deriveWebhookStatus(httpStatus, data) {
+    if (httpStatus && httpStatus !== 200) return httpStatus;
+    if (data && data.success && !data.duplicate) return 201;
+    if (data && data.duplicate) return 409;
+    if (data && data.error === 'UNAUTHORIZED') return 401;
+    if (data && data.success === false) return 400;
+    return httpStatus || 200;
+  }
+
+  /**
    * Fetch Dashboard Summary
    */
   async function fetchSummary() {
     const config = getConfig();
-    if (config.mode === 'live' && config.apiUrl) {
-      try {
-        const url = new URL(config.apiUrl);
-        url.searchParams.set('action', 'summary');
-        if (config.secretKey) {
-          url.searchParams.set('api_key', config.secretKey);
-        }
-        const resp = await fetch(url.toString(), { method: 'GET', mode: 'cors' });
-        if (resp.ok) {
-          const json = await resp.json();
-          if (json.success && json.data) {
-            json.data.mode = 'live';
-            return json.data;
-          }
-        }
-      } catch (err) {
-        console.warn('Live API summary fetch failed, falling back to local simulation:', err);
-      }
+    if (!isLiveMode(config)) {
+      return computeLocalSummary();
     }
-    return computeLocalSummary();
+
+    requireLiveConfig(config);
+    const url = liveEndpoint(config, '/api/summary');
+
+    const resp = await fetch(url, {
+      method: 'GET',
+      mode: 'cors',
+      headers: liveHeaders(config)
+    });
+    const json = await readJsonResponse(resp);
+
+    if (!resp.ok || !json.success || !json.data) {
+      throw new Error(liveErrorMessage(json, resp.status));
+    }
+
+    json.data.mode = 'live';
+    return json.data;
   }
 
   /**
@@ -149,50 +216,49 @@ const API = (function() {
    */
   async function fetchTransactions(filters = {}) {
     const config = getConfig();
-    if (config.mode === 'live' && config.apiUrl) {
-      try {
-        const url = new URL(config.apiUrl);
-        url.searchParams.set('action', 'transactions');
-        if (filters.bank) url.searchParams.set('bank', filters.bank);
-        if (filters.status) url.searchParams.set('status', filters.status);
-        if (config.secretKey) url.searchParams.set('api_key', config.secretKey);
-
-        const resp = await fetch(url.toString(), { method: 'GET', mode: 'cors' });
-        if (resp.ok) {
-          const json = await resp.json();
-          if (json.success && json.data) {
-            return json.data;
-          }
-        }
-      } catch (err) {
-        console.warn('Live API transactions fetch failed, falling back to local simulation:', err);
+    if (!isLiveMode(config)) {
+      // Local simulation filter (DEMO only)
+      let results = [...localTransactions];
+      if (filters.bank && filters.bank !== 'ALL') {
+        results = results.filter(t => {
+          const b = (t.bank || '').toUpperCase();
+          const f = filters.bank.toUpperCase();
+          if (f === 'JAGO') return b.includes('JAGO');
+          return b === f;
+        });
       }
+      if (filters.status && filters.status !== 'ALL') {
+        results = results.filter(t => t.verification_status === filters.status);
+      }
+      if (filters.search) {
+        const q = filters.search.toLowerCase();
+        results = results.filter(t =>
+          (t.transaction_id && t.transaction_id.toLowerCase().includes(q)) ||
+          (t.description && t.description.toLowerCase().includes(q)) ||
+          (t.bank && t.bank.toLowerCase().includes(q)) ||
+          (t.account_alias && t.account_alias.toLowerCase().includes(q))
+        );
+      }
+      return results;
     }
 
-    // Local simulation filter
-    let results = [...localTransactions];
-    if (filters.bank && filters.bank !== 'ALL') {
-      results = results.filter(t => {
-        const b = (t.bank || '').toUpperCase();
-        const f = filters.bank.toUpperCase();
-        // Handle "Bank Jago" or "JAGO" both matching filter JAGO
-        if (f === 'JAGO') return b.includes('JAGO');
-        return b === f;
-      });
+    requireLiveConfig(config);
+    const url = liveEndpoint(config, '/api/transactions', {
+      bank: filters.bank,
+      status: filters.status
+    });
+
+    const resp = await fetch(url, {
+      method: 'GET',
+      mode: 'cors',
+      headers: liveHeaders(config)
+    });
+    const json = await readJsonResponse(resp);
+
+    if (!resp.ok || !json.success || !Array.isArray(json.data)) {
+      throw new Error(liveErrorMessage(json, resp.status));
     }
-    if (filters.status && filters.status !== 'ALL') {
-      results = results.filter(t => t.verification_status === filters.status);
-    }
-    if (filters.search) {
-      const q = filters.search.toLowerCase();
-      results = results.filter(t => 
-        (t.transaction_id && t.transaction_id.toLowerCase().includes(q)) ||
-        (t.description && t.description.toLowerCase().includes(q)) ||
-        (t.bank && t.bank.toLowerCase().includes(q)) ||
-        (t.account_alias && t.account_alias.toLowerCase().includes(q))
-      );
-    }
-    return results;
+    return json.data;
   }
 
   /**
@@ -200,34 +266,20 @@ const API = (function() {
    */
   async function submitWebhookTransaction(payload) {
     const config = getConfig();
-
-    // If live mode is selected
-    if (config.mode === 'live' && config.apiUrl) {
-      try {
-        const url = new URL(config.apiUrl);
-        url.searchParams.set('action', 'webhook');
-        if (config.secretKey) {
-          url.searchParams.set('api_key', config.secretKey);
-        }
-
-        const resp = await fetch(url.toString(), {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Webhook-Secret': config.secretKey || ''
-          },
-          body: JSON.stringify(payload)
-        });
-
-        const data = await resp.json();
-        return { status: resp.status, data: data };
-      } catch (err) {
-        console.warn('Live Webhook POST failed, falling back to simulation engine:', err);
-      }
+    if (!isLiveMode(config)) {
+      return simulateLocalWebhook(payload);
     }
 
-    // Local Simulation Engine (matches backend validation & deduplication exactly)
-    return simulateLocalWebhook(payload);
+    requireLiveConfig(config);
+    const url = liveEndpoint(config, '/webhook/bank');
+
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: liveHeaders(config),
+      body: JSON.stringify(payload)
+    });
+    const data = await readJsonResponse(resp);
+    return { status: deriveWebhookStatus(resp.status, data), data: data };
   }
 
   /**
@@ -309,24 +361,23 @@ const API = (function() {
    */
   async function updateStatus(txId, newStatus) {
     const config = getConfig();
-    if (config.mode === 'live' && config.apiUrl) {
-      try {
-        const url = new URL(config.apiUrl);
-        url.searchParams.set('action', 'verify');
-        if (config.secretKey) url.searchParams.set('api_key', config.secretKey);
+    if (isLiveMode(config)) {
+      requireLiveConfig(config);
+      const url = liveEndpoint(config, '/api/verify');
 
-        const resp = await fetch(url.toString(), {
-          method: 'POST',
-          body: JSON.stringify({ transaction_id: txId, new_status: newStatus })
-        });
-        const json = await resp.json();
-        return json;
-      } catch (e) {
-        console.warn('Live status update failed, updating local state:', e);
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: liveHeaders(config),
+        body: JSON.stringify({ transaction_id: txId, new_status: newStatus })
+      });
+      const json = await readJsonResponse(resp);
+      if (!resp.ok || json.success === false) {
+        throw new Error(liveErrorMessage(json, resp.status));
       }
+      return json;
     }
 
-    // Local update
+    // Local update (DEMO only)
     const tx = localTransactions.find(t => t.transaction_id === txId);
     if (tx) {
       tx.verification_status = newStatus;

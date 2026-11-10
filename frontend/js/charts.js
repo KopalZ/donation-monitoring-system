@@ -28,14 +28,15 @@ const DashboardCharts = (function() {
     if (!canvas) return;
 
     const ctx = canvas.getContext('2d');
-    const labels = ['BRI (Uji Siap)', 'Bank Jago (Uji Siap)', 'BCA', 'Mandiri', 'BNI', 'BSI'];
+    const labels = ['BRI (Uji Siap)', 'Bank Jago (Uji Siap)', 'BCA', 'Mandiri', 'BNI', 'BSI', 'Lainnya'];
     const data = [
       bankData.BRI || 0,
       bankData.JAGO || 0,
       bankData.BCA || 0,
-      bankData.Mandiri || 0,
+      bankData.MANDIRI || bankData.Mandiri || 0,
       bankData.BNI || 0,
-      bankData.BSI || 0
+      bankData.BSI || 0,
+      bankData.OTHER || 0
     ];
 
     const colors = [
@@ -44,7 +45,8 @@ const DashboardCharts = (function() {
       '#00529C', // BCA Blue
       '#002D62', // Mandiri Navy
       '#E05A10', // BNI Orange
-      '#00A39D'  // BSI Emerald
+      '#00A39D', // BSI Emerald
+      '#94A3B8'  // Other / unknown bank
     ];
 
     if (bankDoughnutChart) {
@@ -192,9 +194,21 @@ const DashboardCharts = (function() {
     });
   }
 
+  function clear() {
+    if (bankDoughnutChart) {
+      bankDoughnutChart.destroy();
+      bankDoughnutChart = null;
+    }
+    if (donationTrendChart) {
+      donationTrendChart.destroy();
+      donationTrendChart = null;
+    }
+  }
+
   return {
     renderBankChart,
-    renderTrendChart
+    renderTrendChart,
+    clear
   };
 })();
 

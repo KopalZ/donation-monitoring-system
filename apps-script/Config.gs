@@ -182,7 +182,8 @@ var CONFIG = {
   DEFAULTS: {
     TIMEZONE: 'Asia/Jakarta',
     MANAGEMENT_EMAILS: 'ketua.beasiswa@alumni-upi.org,bendahara.beasiswa@alumni-upi.org',
-    WEBHOOK_SECRET_KEY: 'upi_donation_secret_dev_2026'
+    // Tidak ada default secret. WEBHOOK_SECRET_KEY wajib diisi di Script Properties.
+    WEBHOOK_SECRET_KEY: ''
   }
 };
 
@@ -217,13 +218,12 @@ function getTargetSpreadsheet(requestedEnv) {
   var explicitId = '';
   if (activeEnv === CONFIG.ENVIRONMENTS.TEST) {
     explicitId = getConfigProperty(CONFIG.PROP_KEYS.SPREADSHEET_ID_TEST);
+    // TEST tidak boleh fallback ke spreadsheet produksi/generik.
+    if (!explicitId) {
+      throw new Error('SPREADSHEET_ID_TEST belum dikonfigurasi. TEST tidak diizinkan memakai spreadsheet PRODUCTION.');
+    }
   } else {
     explicitId = getConfigProperty(CONFIG.PROP_KEYS.SPREADSHEET_ID_PROD) || getConfigProperty(CONFIG.PROP_KEYS.SPREADSHEET_ID);
-  }
-
-  // Fallback to SPREADSHEET_ID if specific environment ID is not yet defined
-  if (!explicitId) {
-    explicitId = getConfigProperty(CONFIG.PROP_KEYS.SPREADSHEET_ID);
   }
 
   if (explicitId) {
@@ -231,12 +231,19 @@ function getTargetSpreadsheet(requestedEnv) {
       return SpreadsheetApp.openById(explicitId);
     } catch (e) {
       Logger.log('Error opening spreadsheet by ID (' + explicitId + '): ' + e.message);
+      // Jangan fallback ke spreadsheet aktif/Produksi, terutama pada TEST.
+      throw new Error('Gagal membuka spreadsheet ' + activeEnv + '. Periksa ID dan izin akses.');
     }
   }
 
-  try {
-    return SpreadsheetApp.getActiveSpreadsheet();
-  } catch (e) {
-    throw new Error('Spreadsheet ID untuk lingkungan ' + activeEnv + ' belum dikonfigurasi di Script Properties.');
+  // Hanya PRODUCTION yang boleh memakai spreadsheet aktif sebagai upaya terakhir.
+  if (activeEnv === CONFIG.ENVIRONMENTS.PRODUCTION) {
+    try {
+      return SpreadsheetApp.getActiveSpreadsheet();
+    } catch (e) {
+      throw new Error('Spreadsheet ID untuk lingkungan PRODUCTION belum dikonfigurasi di Script Properties.');
+    }
   }
+
+  throw new Error('SPREADSHEET_ID_TEST belum dikonfigurasi. TEST tidak diizinkan memakai spreadsheet PRODUCTION.');
 }

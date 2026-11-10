@@ -344,8 +344,15 @@ var SpreadsheetService = (function() {
         source_message_id: String(row[11])
       };
 
-      if (options.bank && options.bank !== 'ALL' && tx.bank.toLowerCase() !== options.bank.toLowerCase()) {
-        continue;
+      if (options.bank && options.bank !== 'ALL') {
+        var filterBank = String(options.bank).toUpperCase();
+        var txBank = String(tx.bank || '').toUpperCase();
+        // Bank Jago disimpan sebagai "Bank Jago" tetapi filter frontend mengirim "JAGO".
+        if (filterBank === 'JAGO') {
+          if (txBank.indexOf('JAGO') === -1) continue;
+        } else if (txBank !== filterBank) {
+          continue;
+        }
       }
       if (options.status && options.status !== 'ALL' && tx.verification_status !== options.status) {
         continue;
@@ -436,7 +443,7 @@ var SpreadsheetService = (function() {
       BRI: 0,
       JAGO: 0,
       BCA: 0,
-      Mandiri: 0,
+      MANDIRI: 0,
       BNI: 0,
       BSI: 0,
       OTHER: 0

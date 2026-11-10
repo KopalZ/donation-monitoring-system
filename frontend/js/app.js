@@ -172,7 +172,7 @@ const App = (function() {
       }
     } catch (err) {
       console.error('Refresh error:', err);
-      showToast('Gagal memuat ringkasan data terbaru', 'error');
+      renderConnectionError(err);
     } finally {
       if (refreshBtn) refreshBtn.classList.remove('spinning');
     }
@@ -187,10 +187,63 @@ const App = (function() {
     if (mode === 'live') {
       badge.className = 'status-pill status-live';
       badge.innerHTML = '<span class="pulse-dot"></span> Live Backend Terhubung';
+    } else if (mode === 'error') {
+      badge.className = 'status-pill status-error';
+      badge.innerHTML = '<span class="pulse-dot error"></span> Koneksi Backend Gagal';
     } else {
       badge.className = 'status-pill status-demo';
       badge.innerHTML = '<span class="pulse-dot demo"></span> Mode Simulasi / Demo';
     }
+  }
+
+  function escapeHtml(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  /**
+   * LIVE connection failure: never leave stale demo data visible.
+   */
+  function renderConnectionError(err) {
+    const message = (err && err.message) ? err.message : 'Tidak dapat terhubung ke backend LIVE.';
+    const safeMessage = escapeHtml(message);
+
+    renderModeBadge('error');
+
+    const placeholders = {
+      kpiTotalAccumulated: '—',
+      kpiDonationsToday: '—',
+      kpiIncomingCount: '—',
+      kpiUnverifiedCount: '—',
+      kpiVerifiedCount: '—'
+    };
+    Object.keys(placeholders).forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = placeholders[id];
+    });
+
+    const recentBody = document.getElementById('recentTransactionsBody');
+    if (recentBody) {
+      recentBody.innerHTML = `<tr><td colspan="6" class="empty-state">Koneksi backend LIVE gagal: ${safeMessage}<br><br>Data demo/localStorage tidak ditampilkan.</td></tr>`;
+    }
+
+    const fullBody = document.getElementById('fullTransactionsBody');
+    if (fullBody) {
+      fullBody.innerHTML = `<tr><td colspan="8" class="empty-state">Koneksi backend LIVE gagal: ${safeMessage}<br><br>Data demo/localStorage tidak ditampilkan.</td></tr>`;
+    }
+
+    const counter = document.getElementById('tableRowCount');
+    if (counter) counter.textContent = 'Menampilkan 0 transaksi';
+
+    if (typeof DashboardCharts !== 'undefined' && DashboardCharts.clear) {
+      DashboardCharts.clear();
+    }
+
+    showToast('Koneksi backend LIVE gagal: ' + message, 'error');
   }
 
   /**
@@ -319,14 +372,31 @@ const App = (function() {
     const search = document.getElementById('filterSearch')?.value || '';
     const dateRange = document.getElementById('filterDateRange')?.value || 'ALL';
 
-    const transactions = await API.fetchTransactions({
-      bank,
-      status,
-      search
-    });
+    let transactions;
+    try {
+      transactions = await API.fetchTransactions({
+        bank,
+        status,
+        search
+      });
+    } catch (err) {
+      renderConnectionError(err);
+      return;
+    }
+
+    // Client-side search fallback (LIVE backend may not support free-text search).
+    let filtered = transactions;
+    if (search) {
+      const q = search.toLowerCase();
+      filtered = filtered.filter(tx =>
+        (tx.transaction_id && tx.transaction_id.toLowerCase().includes(q)) ||
+        (tx.description && tx.description.toLowerCase().includes(q)) ||
+        (tx.bank && tx.bank.toLowerCase().includes(q)) ||
+        (tx.account_alias && tx.account_alias.toLowerCase().includes(q))
+      );
+    }
 
     // Date range filter
-    let filtered = transactions;
     if (dateRange !== 'ALL') {
       const now = new Date();
       filtered = filtered.filter(tx => {
@@ -399,7 +469,13 @@ const App = (function() {
    * Export to CSV
    */
   async function exportToCSV() {
-    const transactions = await API.fetchTransactions();
+    let transactions;
+    try {
+      transactions = await API.fetchTransactions();
+    } catch (err) {
+      showToast('Gagal mengekspor CSV: ' + err.message, 'error');
+      return;
+    }
     if (!transactions || transactions.length === 0) {
       showToast('Tidak ada data transaksi untuk diekspor', 'warning');
       return;
@@ -468,14 +544,18 @@ const App = (function() {
     const txId = modal.dataset.txId;
     const newStatus = document.getElementById('selectNewStatus').value;
 
-    const res = await API.updateStatus(txId, newStatus);
-    if (res.success) {
-      showToast(`Status transaksi ${txId} berhasil diperbarui menjadi ${newStatus}`, 'success');
-      closeReconcileModal();
-      await refreshDashboard();
-      if (activeTab === 'transactions') applyFilters();
-    } else {
-      showToast('Gagal memperbarui status: ' + (res.message || 'Error'), 'error');
+    try {
+      const res = await API.updateStatus(txId, newStatus);
+      if (res.success) {
+        showToast(`Status transaksi ${txId} berhasil diperbarui menjadi ${newStatus}`, 'success');
+        closeReconcileModal();
+        await refreshDashboard();
+        if (activeTab === 'transactions') applyFilters();
+      } else {
+        showToast('Gagal memperbarui status: ' + (res.message || 'Error'), 'error');
+      }
+    } catch (err) {
+      showToast('Gagal memperbarui status: ' + err.message, 'error');
     }
   }
 
@@ -537,9 +617,9 @@ const App = (function() {
           }
         } catch (err) {
           if (webhookResponseBox) {
-            webhookResponseBox.innerHTML = `<div class="response-error">Error: JSON tidak valid atau request gagal (${err.message})</div>`;
+            webhookResponseBox.innerHTML = `<div class="response-error">Error: ${escapeHtml(err.message)}</div>`;
           }
-          showToast('JSON Payload tidak valid!', 'error');
+          showToast('Gagal mengirim webhook: ' + err.message, 'error');
         } finally {
           sendWebhookBtn.disabled = false;
           sendWebhookBtn.textContent = '🚀 Kirim Webhook Transaksi';
@@ -649,6 +729,10 @@ const App = (function() {
           secretKey: secretKeyInput ? secretKeyInput.value.trim() : '',
           mode: modeSelect ? modeSelect.value : 'demo'
         };
+        if (newCfg.mode === 'live' && (!newCfg.apiUrl || !newCfg.secretKey)) {
+          showToast('Mode LIVE membutuhkan URL Backend Netlify dan Secret Key.', 'error');
+          return;
+        }
         API.saveConfig(newCfg);
         showToast('Pengaturan integrasi berhasil disimpan!', 'success');
         refreshDashboard();
