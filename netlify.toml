@@ -3,8 +3,28 @@
   functions = "netlify/functions"
 
 [[redirects]]
-  from = "/api/*"
-  to = "/.netlify/functions/api-proxy?action=:splat"
+  from = "/api/ping"
+  to = "/.netlify/functions/api-proxy?action=ping"
+  status = 200
+
+[[redirects]]
+  from = "/api/public_stats"
+  to = "/.netlify/functions/api-proxy?action=public_stats"
+  status = 200
+
+[[redirects]]
+  from = "/api/summary"
+  to = "/.netlify/functions/api-proxy?action=summary"
+  status = 200
+
+[[redirects]]
+  from = "/api/transactions"
+  to = "/.netlify/functions/api-proxy?action=transactions"
+  status = 200
+
+[[redirects]]
+  from = "/api/verify"
+  to = "/.netlify/functions/api-proxy?action=verify"
   status = 200
 
 [[redirects]]
