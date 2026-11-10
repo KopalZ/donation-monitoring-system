@@ -1,0 +1,17 @@
+[SYNTHETIC]
+Pengirim: notifikasi@bankjago.id
+Subjek: Kamu menerima uang Rp 500.000 dari ALUMNI ILKOM UPI
+
+Hai Pengelola Beasiswa IKA UPI,
+
+Kabar baik! Ada uang masuk ke Kantong Utama kamu:
+
+Jumlah Uang      : Rp 500.000
+Dari             : ALUMNI ILKOM UPI 2018
+Kantong Tujuan   : Kantong Utama (1021-9920-881)
+Waktu Transaksi  : 10/11/2026 14:15:00 WIB
+Catatan          : Donasi Beasiswa Alumni Periode November
+No. Referensi    : JAGO-TRX-20261110-8841
+
+PT Bank Jago Tbk berizin dan diawasi oleh OJK.
+

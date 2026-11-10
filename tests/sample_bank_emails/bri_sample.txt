@@ -1,0 +1,13 @@
+Halo Pengelola Beasiswa IKA UPI,
+
+Transaksi rekening BRI Anda telah berhasil:
+
+No. Rekening : 0012-01-098765-50-2
+Waktu        : 10/11/2026 17:30:15 WIB
+Tipe         : Transaksi Masuk (Credit)
+Nominal      : Rp 300.000,00
+Keterangan   : DONASI BULANAN BEASISWA IKA UPI DARI HENDRA
+No. Ref      : BRI-8829102931
+
+Bank BRI melayani dengan setulus hati.
+

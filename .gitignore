@@ -1,0 +1,21 @@
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+.env.local
+*.secret.json
+*.pem
+*.key
+credentials*.json
+
+# Node & dependencies
+node_modules/
+package-lock.json
+
+# Netlify local dev
+.netlify/
+
+# OS specific files
+.DS_Store
+Thumbs.db
+

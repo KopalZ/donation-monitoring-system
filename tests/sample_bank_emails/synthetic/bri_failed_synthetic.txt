@@ -1,0 +1,14 @@
+[SYNTHETIC]
+Pengirim: brimo@bri.co.id
+Subjek: Transaksi gagal diproses
+
+Halo Pengelola Beasiswa IKA UPI,
+
+Status Transaksi : Gagal
+Jenis Mutasi     : Transfer
+Nominal          : Rp 750.000,00
+Keterangan       : Transaksi tidak dapat diproses karena gangguan jaringan bank tujuan
+Waktu            : 10/11/2026 12:45:00 WIB
+
+Bank BRI melayani dengan setulus hati.
+

@@ -1,0 +1,19 @@
+[SYNTHETIC]
+Pengirim: notifikasi@bsi.co.id
+Subjek: Notifikasi Transaksi BSI Mobile
+
+Assalamu'alaikum Wr. Wb.
+Yth. PENGELOLA BEASISWA IKA UPI,
+
+Transaksi rekening BSI Anda telah berhasil diproses:
+
+No. Rekening : 7192837465
+Waktu        : 10/11/2026 18:05:00 WIB
+Mutasi       : Dana Masuk / Inflow (CR)
+Nominal      : Rp 2.000.000,00
+Berita       : WAKAF TUNAI DAN BEASISWA ALUMNI UPI
+No. Ref      : BSI-TRX-20261110-3321
+
+Wassalamu'alaikum Wr. Wb.
+PT Bank Syariah Indonesia Tbk
+

@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Donation Monitoring & Transparency System — Beasiswa IKA UPI</title>
+  <meta name="description" content="Sistem Pemantauan dan Transparansi Donasi Beasiswa Alumni UPI dengan Integrasi Notifikasi Bank BCA, Mandiri, BNI, BRI, BSI dan Google Sheets">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <!-- Chart.js for responsive data visualizations -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+<body>
+
+  <div class="app-container">
+    
+    <!-- Sidebar Navigation -->
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div class="brand-icon">🎓</div>
+        <div>
+          <div class="brand-title">BEASISWA IKA UPI</div>
+          <div class="brand-subtitle">Donation Monitoring</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav">
+        <a href="#" class="nav-item active" data-tab="overview">
+          <span class="nav-icon">📊</span>
+          <span>Ringkasan Eksekutif</span>
+        </a>
+        <a href="#" class="nav-item" data-tab="transactions">
+          <span class="nav-icon">📑</span>
+          <span>Buku Besar Transaksi</span>
+        </a>
+        <a href="#" class="nav-item" data-tab="simulator">
+          <span class="nav-icon">🧪</span>
+          <span>Simulator & Webhook</span>
+        </a>
+        <a href="#" class="nav-item" data-tab="settings">
+          <span class="nav-icon">⚙️</span>
+          <span>Integrasi & Panduan</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sys-info">
+          <span>🔒 Transparansi Finansial v1.0</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Wrapper -->
+    <div class="main-wrapper">
+      
+      <!-- Top Navbar -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="menu-toggle-btn" id="mobileMenuBtn" aria-label="Toggle menu">☰</button>
+          <div class="page-headline">
+            <h1>Sistem Monitoring Donasi Alumni</h1>
+            <p>Pengelola Beasiswa Ikatan Alumni Universitas Pendidikan Indonesia</p>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <div class="time-badge">
+            <span>🕒</span>
+            <span id="liveClock">--:--:-- WIB</span>
+          </div>
+
+          <div id="modeIndicatorBadge" class="status-pill status-demo">
+            <span class="pulse-dot demo"></span> Mode: TEST (Sandbox Uji Rekening)
+          </div>
+
+          <button class="btn-refresh" id="btnRefresh" onclick="App.refreshDashboard()" title="Segarkan data">
+            <span class="refresh-icon">🔄</span> Segarkan
+          </button>
+        </div>
+      </header>
+
+      <!-- Content Body -->
+      <main class="content-body">
+        
+        <!-- SECTION 1: OVERVIEW & ANALYTICS -->
+        <section id="section-overview" class="view-section">
+          
+          <!-- KPI Stats Grid -->
+          <div class="kpi-grid">
+            <div class="kpi-card kpi-blue">
+              <div>
+                <div class="kpi-label">Total Donasi Terkumpul</div>
+                <div class="kpi-value" id="kpiTotalAccumulated">Rp 0</div>
+                <div class="kpi-sub" id="kpiIncomingCount">0 Transaksi</div>
+              </div>
+              <div class="kpi-icon-wrap">💰</div>
+            </div>
+
+            <div class="kpi-card kpi-green">
+              <div>
+                <div class="kpi-label">Donasi Diterima Hari Ini</div>
+                <div class="kpi-value" id="kpiDonationsToday">Rp 0</div>
+                <div class="kpi-sub">Arus kas masuk hari ini</div>
+              </div>
+              <div class="kpi-icon-wrap">📈</div>
+            </div>
+
+            <div class="kpi-card kpi-amber">
+              <div>
+                <div class="kpi-label">Menunggu Rekonsiliasi</div>
+                <div class="kpi-value" id="kpiUnverifiedCount">0 Transaksi</div>
+                <div class="kpi-sub">Status: UNVERIFIED</div>
+              </div>
+              <div class="kpi-icon-wrap">⏳</div>
+            </div>
+
+            <div class="kpi-card kpi-purple">
+              <div>
+                <div class="kpi-label">Status Audit Mutasi</div>
+                <div class="kpi-value" id="kpiVerifiedCount">0 Terverifikasi</div>
+                <div class="kpi-sub">Pencocokan rekening bank</div>
+              </div>
+              <div class="kpi-icon-wrap">🛡️</div>
+            </div>
+          </div>
+
+          <!-- Charts Grid -->
+          <div class="charts-grid">
+            <!-- Trend Chart -->
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">📈 Tren Donasi Masuk Harian (IDR)</h3>
+                  <div class="card-subtitle">Perkembangan akumulasi donasi dari waktu ke waktu</div>
+                </div>
+              </div>
+              <div class="chart-wrapper">
+                <canvas id="trendChartCanvas"></canvas>
+              </div>
+            </div>
+
+            <!-- Bank Breakdown Chart -->
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">🏦 Distribusi Donasi per Bank</h3>
+                  <div class="card-subtitle">BCA, Mandiri, BNI, BRI, BSI</div>
+                </div>
+              </div>
+              <div class="chart-wrapper">
+                <canvas id="bankChartCanvas"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <!-- Recent Transactions -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">🕒 Riwayat Notifikasi Donasi Terbaru</h3>
+                <div class="card-subtitle">Transaksi yang baru terdeteksi oleh sistem otomatis</div>
+              </div>
+              <button class="btn-outline" onclick="App.switchTab('transactions')">Lihat Semua Transaksi →</button>
+            </div>
+
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Bank</th>
+                    <th>ID / Waktu</th>
+                    <th>Keterangan / Rekening</th>
+                    <th class="text-right">Nominal</th>
+                    <th>Status Rekonsiliasi</th>
+                    <th class="text-center">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="recentTransactionsBody">
+                  <!-- Populated dynamically -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- SECTION 2: FULL LEDGER TRANSACTIONS -->
+        <section id="section-transactions" class="view-section hidden">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">📑 Buku Besar Transaksi & Rekonsiliasi</h3>
+                <div class="card-subtitle" id="tableRowCount">Memuat data transaksi...</div>
+              </div>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <button class="btn-primary" id="btnManualTx" onclick="App.openManualModal()">
+                  ➕ Catat Donasi Manual
+                </button>
+                <button class="btn-outline" id="btnPrintReport" onclick="window.print()">
+                  🖨️ Cetak Laporan
+                </button>
+                <button class="btn-outline" id="btnExportCSV">
+                  📥 Ekspor CSV
+                </button>
+              </div>
+            </div>
+
+            <!-- Filter Toolbar -->
+            <div class="filter-toolbar">
+              <div class="filter-group">
+                <div class="search-wrap">
+                  <span class="search-icon">🔍</span>
+                  <input type="text" id="filterSearch" class="form-input search-input" placeholder="Cari ID, Berita, Rekening...">
+                </div>
+
+                <select id="filterBank" class="form-select">
+                  <option value="ALL">Semua Bank</option>
+                  <option value="BRI">BRI (Rekening Siap)</option>
+                  <option value="JAGO">Bank Jago (Rekening Siap)</option>
+                  <option value="BCA">BCA (Eksperimental)</option>
+                  <option value="MANDIRI">Mandiri (Eksperimental)</option>
+                  <option value="BNI">BNI (Eksperimental)</option>
+                  <option value="BSI">BSI (Eksperimental)</option>
+                </select>
+
+                <select id="filterStatus" class="form-select">
+                  <option value="ALL">Semua Status</option>
+                  <option value="UNVERIFIED">UNVERIFIED (Belum Rekonsiliasi)</option>
+                  <option value="VERIFIED">VERIFIED (Terverifikasi)</option>
+                  <option value="NEEDS_REVIEW">NEEDS_REVIEW (Perlu Cek)</option>
+                  <option value="REJECTED">REJECTED (Ditolak / Batal)</option>
+                </select>
+
+                <select id="filterDateRange" class="form-select">
+                  <option value="ALL">Semua Waktu</option>
+                  <option value="TODAY">Hari Ini</option>
+                  <option value="7DAYS">7 Hari Terakhir</option>
+                  <option value="30DAYS">30 Hari Terakhir</option>
+                  <option value="CUSTOM">Rentang Kustom...</option>
+                </select>
+
+                <input type="date" id="filterStartDate" class="form-input" style="display:none;" title="Tanggal Mulai">
+                <input type="date" id="filterEndDate" class="form-input" style="display:none;" title="Tanggal Akhir">
+              </div>
+            </div>
+
+            <!-- Ledger Table -->
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Bank</th>
+                    <th>ID Transaksi</th>
+                    <th>Waktu (WIB)</th>
+                    <th>Keterangan / Berita</th>
+                    <th>Sumber</th>
+                    <th class="text-right">Nominal (IDR)</th>
+                    <th>Status Rekonsiliasi</th>
+                    <th class="text-center">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="fullTransactionsBody">
+                  <!-- Populated dynamically -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- SECTION 3: SIMULATOR & TESTING CONSOLE -->
+        <section id="section-simulator" class="view-section hidden">
+          <div class="simulator-layout">
+            
+            <!-- Left: Webhook POST Simulator -->
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">📡 Simulator Webhook Bank (POST /webhook/bank)</h3>
+                  <div class="card-subtitle">Uji integrasi payload transaksi bank tanpa rekening nyata</div>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label>Pilih Skenario / Preset Uji Coba:</label>
+                <div class="preset-container">
+                  <button class="btn-preset active" data-preset="jago_500k">Jago Rp 500rb</button>
+                  <button class="btn-preset" data-preset="bri_300k">BRI Rp 300rb</button>
+                  <button class="btn-preset" data-preset="bca_500k">BCA Rp 500rb</button>
+                  <button class="btn-preset" data-preset="mandiri_1250k">Mandiri Rp 1.25jt</button>
+                  <button class="btn-preset" data-preset="bni_750k">BNI Rp 750rb</button>
+                  <button class="btn-preset" data-preset="bsi_2000k">BSI Rp 2jt</button>
+                  <button class="btn-preset" data-preset="duplicate_test">⚠️ Uji Duplikat</button>
+                  <button class="btn-preset" data-preset="invalid_amount">❌ Nominal Negatif</button>
+                  <button class="btn-preset" data-preset="unsupported_bank">❌ Bank Tak Didukung</button>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label for="webhookJsonEditor">JSON Payload (POST Body):</label>
+                <textarea id="webhookJsonEditor" class="code-editor" spellcheck="false"></textarea>
+              </div>
+
+              <button class="btn-primary" id="btnSendWebhook">
+                🚀 Kirim Webhook Transaksi
+              </button>
+
+              <div class="response-box" id="webhookResponseBox">
+                <div class="response-header">
+                  <span class="response-status">Status Response</span>
+                  <span class="response-time">⏱️ Siap kirim</span>
+                </div>
+                <div class="response-json">Klik tombol di atas untuk mengirim payload simulasi...</div>
+              </div>
+            </div>
+
+            <!-- Right: Email Parser Sandbox -->
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">✉️ Sandbox Ekstraksi Email Notifikasi Bank</h3>
+                  <div class="card-subtitle">Uji coba parser BCA, Mandiri, BNI, BRI, BSI, Bank Jago</div>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label for="selectEmailTemplate">Pilih Sampel Email Notifikasi:</label>
+                <select id="selectEmailTemplate" class="form-select" style="width: 100%;">
+                  <option value="jago_credit">Bank Jago - Uang Masuk / Inflow (Kredit - Sintetis)</option>
+                  <option value="jago_debit">Bank Jago - Transfer Keluar (Debet - Sintetis)</option>
+                  <option value="jago_failed">Bank Jago - Transaksi Gagal (FAILED - Sintetis)</option>
+                  <option value="bri_credit">BRI - Transaksi Masuk BRImo (Kredit - Sintetis)</option>
+                  <option value="bri_failed">BRI - Transaksi Gagal (FAILED - Sintetis)</option>
+                  <option value="bca_credit">BCA - Transaksi Rekening Tabungan (Kredit)</option>
+                  <option value="mandiri_credit">Mandiri - Pemberitahuan Transaksi (Kredit)</option>
+                  <option value="bni_credit">BNI - Notifikasi Transaksi Rekening (Kredit)</option>
+                  <option value="bsi_credit">BSI - Notifikasi Transaksi BSI Mobile (Kredit)</option>
+                  <option value="bca_debit">BCA - Dana Keluar / Penyaluran Beasiswa (Debit)</option>
+                  <option value="unknown_format">Format Tidak Dikenal / Promo (NEEDS_REVIEW)</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label for="inputEmailSender">Pengirim (From):</label>
+                <input type="text" id="inputEmailSender" class="form-input" style="width: 100%;">
+              </div>
+
+              <div class="form-group">
+                <label for="inputEmailSubject">Subjek (Subject):</label>
+                <input type="text" id="inputEmailSubject" class="form-input" style="width: 100%;">
+              </div>
+
+              <div class="form-group">
+                <label for="inputEmailBody">Teks Notifikasi Email (Body):</label>
+                <textarea id="inputEmailBody" class="code-editor" style="height: 120px;" spellcheck="false"></textarea>
+              </div>
+
+              <button class="btn-primary" id="btnTestEmailParser">
+                🔍 Uji Ekstraksi Notifikasi Email
+              </button>
+
+              <div id="parserResultBox">
+                <!-- Result rendered dynamically -->
+              </div>
+            </div>
+
+          </div>
+        </section>
+
+        <!-- SECTION 4: SETTINGS & GUIDES -->
+        <section id="section-settings" class="view-section hidden">
+          <div class="settings-grid">
+            
+            <!-- Connection Settings -->
+            <div class="settings-card">
+              <h3 class="card-title" style="margin-bottom: 16px;">🔌 Konfigurasi Integrasi Backend</h3>
+              
+              <div class="form-group">
+                <label for="selectAppMode">Mode Aplikasi:</label>
+                <select id="selectAppMode" class="form-select" style="width: 100%;">
+                  <option value="demo">Mode Simulasi / Demo (Data Lokal & Evaluasi Cepat)</option>
+                  <option value="live">Mode Live (Terhubung ke Google Apps Script Web App)</option>
+                </select>
+                <small>Dalam mode simulasi, sistem dapat dievaluasi penuh tanpa perlu deploy ke Google Cloud/Apps Script.</small>
+              </div>
+
+              <div class="form-group">
+                <label for="inputApiUrl">URL Google Apps Script Web App (Exec URL):</label>
+                <input type="text" id="inputApiUrl" class="form-input" style="width: 100%;" placeholder="https://script.google.com/macros/s/.../exec">
+                <small>Dihasilkan setelah melakukan Deploy > New Deployment > Web App di Google Apps Script.</small>
+              </div>
+
+              <div class="form-group">
+                <label for="inputSecretKey">Webhook Secret Key (Opsional):</label>
+                <input type="password" id="inputSecretKey" class="form-input" style="width: 100%;" placeholder="Kunci rahasia webhook...">
+                <small>Cocokkan dengan <code>WEBHOOK_SECRET_KEY</code> pada Script Properties Apps Script.</small>
+              </div>
+
+              <div style="display: flex; gap: 10px; margin-top: 20px;">
+                <button class="btn-primary" id="btnSaveSettings">💾 Simpan Konfigurasi</button>
+                <button class="btn-danger" id="btnResetData">🔄 Reset Data Simulasi</button>
+              </div>
+            </div>
+
+            <!-- Architecture & Schema Info -->
+            <div class="settings-card">
+              <h3 class="card-title" style="margin-bottom: 16px;">🛡️ Status Kesiapan Parser Bank</h3>
+              <div style="font-size: 12px; color: #64748B; margin-bottom: 12px;">
+                Status dikunci pada <strong>EXPERIMENTAL</strong> hingga Anda memasukkan email asli yang telah disamarkan ke <code>tests/sample_bank_emails/real/</code>.
+              </div>
+              <div class="table-responsive" style="margin-bottom: 18px;">
+                <table class="data-table" style="font-size: 12px;">
+                  <thead>
+                    <tr>
+                      <th>Bank</th>
+                      <th>Kesiapan Parser</th>
+                      <th>Fixture Riil</th>
+                      <th>Status Uji Nyata</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td><strong>BRI</strong></td>
+                      <td><span class="badge badge-unverified">EXPERIMENTAL</span></td>
+                      <td><code>0 riil</code></td>
+                      <td><span style="color:#0284C7; font-weight:600;">Rekening Tersedia</span> (Menunggu Email Asli)</td>
+                    </tr>
+                    <tr>
+                      <td><strong>Bank Jago</strong></td>
+                      <td><span class="badge badge-unverified">EXPERIMENTAL</span></td>
+                      <td><code>0 riil</code></td>
+                      <td><span style="color:#0284C7; font-weight:600;">Rekening Tersedia</span> (Menunggu Email Asli)</td>
+                    </tr>
+                    <tr>
+                      <td>BCA</td>
+                      <td><span class="badge badge-unverified">EXPERIMENTAL</span></td>
+                      <td><code>0 riil</code></td>
+                      <td style="color:#64748B;">Sintetis (Belum Ada Rekening)</td>
+                    </tr>
+                    <tr>
+                      <td>Mandiri</td>
+                      <td><span class="badge badge-unverified">EXPERIMENTAL</span></td>
+                      <td><code>0 riil</code></td>
+                      <td style="color:#64748B;">Sintetis (Belum Ada Rekening)</td>
+                    </tr>
+                    <tr>
+                      <td>BNI</td>
+                      <td><span class="badge badge-unverified">EXPERIMENTAL</span></td>
+                      <td><code>0 riil</code></td>
+                      <td style="color:#64748B;">Sintetis (Belum Ada Rekening)</td>
+                    </tr>
+                    <tr>
+                      <td>BSI</td>
+                      <td><span class="badge badge-unverified">EXPERIMENTAL</span></td>
+                      <td><code>0 riil</code></td>
+                      <td style="color:#64748B;">Sintetis (Belum Ada Rekening)</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <h3 class="card-title" style="margin-bottom: 12px;">📋 Skema Database Google Sheets (4 Tab)</h3>
+              
+              <div class="doc-box">
+                <h4>1. Tab "Transactions"</h4>
+                <p>Menyimpan transaksi valid/perlu review:</p>
+                <code>transaction_id</code>, <code>bank</code>, <code>transaction_date</code>, <code>received_at</code>, <code>transaction_type</code>, <code>amount</code>, <code>description</code>, <code>account_alias</code>, <code>source</code>, <code>verification_status</code>, <code>processing_status</code>, <code>source_message_id</code>
+              </div>
+
+              <div class="doc-box">
+                <h4>2. Tab "Bank Configuration"</h4>
+                <p>Metadata konfigurasi 6 bank & status kesiapan parser:</p>
+                <code>bank_name</code>, <code>sender_email</code>, <code>enabled</code>, <code>parser_version</code>, <code>parser_readiness</code>, <code>real_fixture_count</code>, <code>last_verified_at</code>
+              </div>
+
+              <div class="doc-box">
+                <h4>3. Tab "Daily Summary"</h4>
+                <p>Agregasi harian arus kas masuk, keluar, dan frekuensi transaksi:</p>
+                <code>date</code>, <code>transaction_count</code>, <code>total_incoming</code>, <code>total_outgoing</code>, <code>net_amount</code>
+              </div>
+
+              <div class="doc-box">
+                <h4>4. Tab "Processing Logs" (Audit Trail)</h4>
+                <p>Mencatat alasan email diabaikan (promo/OTP), ditolak (gagal), atau diflag review:</p>
+                <code>log_id</code>, <code>timestamp</code>, <code>environment</code>, <code>source_message_id</code>, <code>bank_detected</code>, <code>subject_sanitized</code>, <code>email_classification</code>, <code>decision_action</code>, <code>reason</code>, <code>execution_time_ms</code>
+              </div>
+            </div>
+
+          </div>
+        </section>
+
+      </main>
+    </div>
+  </div>
+
+  <!-- Reconciliation Modal -->
+  <div class="modal-overlay" id="reconcileModal">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 class="modal-title">Rekonsiliasi Transaksi Finansial</h3>
+        <button class="modal-close" onclick="App.closeReconcileModal()">✕</button>
+      </div>
+      <div class="modal-body">
+        <p style="font-size: 13px; color: #475569; margin-bottom: 14px;">
+          Pencocokan antara notifikasi sistem dengan mutasi rekening koran resmi bank oleh Bendahara Beasiswa IKA UPI.
+        </p>
+
+        <div style="margin-bottom: 12px;">
+          <label style="font-size: 12px; color: #64748B;">ID Transaksi:</label>
+          <div id="modalTxId" class="mono-code" style="font-size: 13px; font-weight: 600;">-</div>
+        </div>
+
+        <div style="margin-bottom: 16px;">
+          <label style="font-size: 12px; color: #64748B;">Status Saat Ini:</label>
+          <div id="modalCurrentStatus">-</div>
+        </div>
+
+        <div class="form-group">
+          <label for="selectNewStatus">Ubah Status Rekonsiliasi Menjadi:</label>
+          <select id="selectNewStatus" class="form-select" style="width: 100%;">
+            <option value="VERIFIED">✅ VERIFIED (Cocok dengan Mutasi Resmi Bank)</option>
+            <option value="UNVERIFIED">⏳ UNVERIFIED (Belum Direkonsiliasi)</option>
+            <option value="NEEDS_REVIEW">⚠️ NEEDS_REVIEW (Perlu Investigasi Tambahan)</option>
+            <option value="REJECTED">❌ REJECTED (Ditolak / Salah Transfer / Batal)</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-outline" onclick="App.closeReconcileModal()">Batal</button>
+        <button class="btn-primary" onclick="App.saveReconciliation()">Simpan Perubahan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <!-- App Scripts -->
+  <script src="js/mockData.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/simulator.js"></script>
+  <script src="js/app.js"></script>
+
+</body>
+</html>
+

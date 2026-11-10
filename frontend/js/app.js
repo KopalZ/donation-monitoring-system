@@ -1,0 +1,679 @@
+/**
+ * app.js - Main Application Controller & UI Orchestration
+ */
+
+document.addEventListener('DOMContentLoaded', () => {
+  App.init();
+});
+
+const App = (function() {
+  let currentTransactions = [];
+  let currentSummary = null;
+  let activeTab = 'overview'; // 'overview', 'transactions', 'simulator', 'settings'
+
+  // Format IDR helper
+  function formatIDR(amount) {
+    const num = Math.round(Number(amount) || 0);
+    return 'Rp ' + num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  }
+
+  // Normalize bank name into its CSS class suffix (e.g. "Bank Jago" -> "jago")
+  function getBankClass(bank) {
+    const b = (bank || '').toUpperCase();
+    if (b.includes('JAGO')) return 'jago';
+    if (b.includes('BRI')) return 'bri';
+    if (b.includes('BCA')) return 'bca';
+    if (b.includes('MANDIRI')) return 'mandiri';
+    if (b.includes('BNI')) return 'bni';
+    if (b.includes('BSI')) return 'bsi';
+    return 'other';
+  }
+
+  // Format date helper
+  function formatDateWIB(isoStr) {
+    if (!isoStr) return '-';
+    try {
+      const d = new Date(isoStr);
+      return d.toLocaleDateString('id-ID', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      }) + ' WIB';
+    } catch (e) {
+      return isoStr;
+    }
+  }
+
+  function showToast(message, type = 'info') {
+    const container = document.getElementById('toastContainer');
+    if (!container) return;
+
+    const toast = document.createElement('div');
+    toast.className = `toast toast-${type} slide-in`;
+    
+    let icon = 'ℹ️';
+    if (type === 'success') icon = '✅';
+    if (type === 'error') icon = '❌';
+    if (type === 'warning') icon = '⚠️';
+
+    toast.innerHTML = `
+      <span class="toast-icon">${icon}</span>
+      <span class="toast-message">${message}</span>
+      <button class="toast-close" onclick="this.parentElement.remove()">✕</button>
+    `;
+
+    container.appendChild(toast);
+    setTimeout(() => {
+      toast.classList.add('fade-out');
+      setTimeout(() => toast.remove(), 400);
+    }, 4500);
+  }
+
+  /**
+   * Initialize Application
+   */
+  async function init() {
+    setupNavigation();
+    setupFilters();
+    setupSimulatorUI();
+    setupSettingsUI();
+    startLiveClock();
+
+    await refreshDashboard();
+  }
+
+  /**
+   * Live Clock WIB
+   */
+  function startLiveClock() {
+    const clockEl = document.getElementById('liveClock');
+    if (!clockEl) return;
+    function tick() {
+      const now = new Date();
+      const timeStr = now.toLocaleTimeString('id-ID', { hour12: false }) + ' WIB';
+      clockEl.textContent = timeStr;
+    }
+    tick();
+    setInterval(tick, 1000);
+  }
+
+  /**
+   * Navigation Tab Switcher
+   */
+  function setupNavigation() {
+    const navButtons = document.querySelectorAll('.nav-item');
+    navButtons.forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        const tab = btn.dataset.tab;
+        switchTab(tab);
+      });
+    });
+
+    // Mobile menu toggle
+    const mobileMenuBtn = document.getElementById('mobileMenuBtn');
+    const sidebar = document.querySelector('.sidebar');
+    if (mobileMenuBtn && sidebar) {
+      mobileMenuBtn.addEventListener('click', () => {
+        sidebar.classList.toggle('open');
+      });
+    }
+  }
+
+  function switchTab(tabId) {
+    activeTab = tabId;
+
+    // Update active nav item
+    document.querySelectorAll('.nav-item').forEach(b => {
+      if (b.dataset.tab === tabId) b.classList.add('active');
+      else b.classList.remove('active');
+    });
+
+    // Update active section
+    document.querySelectorAll('.view-section').forEach(sec => {
+      if (sec.id === `section-${tabId}`) sec.classList.remove('hidden');
+      else sec.classList.add('hidden');
+    });
+
+    // Close mobile menu if open
+    const sidebar = document.querySelector('.sidebar');
+    if (sidebar) sidebar.classList.remove('open');
+
+    // Trigger specific tab refreshes
+    if (tabId === 'transactions') {
+      applyFilters();
+    } else if (tabId === 'overview') {
+      refreshDashboard();
+    }
+  }
+
+  /**
+   * Refresh all dashboard metrics & render charts
+   */
+  async function refreshDashboard() {
+    const refreshBtn = document.getElementById('btnRefresh');
+    if (refreshBtn) refreshBtn.classList.add('spinning');
+
+    try {
+      currentSummary = await API.fetchSummary();
+      currentTransactions = await API.fetchTransactions();
+
+      renderKPIs(currentSummary);
+      DashboardCharts.renderBankChart(currentSummary.donations_by_bank);
+      DashboardCharts.renderTrendChart(currentSummary.daily_totals);
+      renderRecentTransactions(currentSummary.recent_transactions);
+      renderModeBadge(currentSummary.mode);
+
+      // Also render full transactions if user is on that tab
+      if (activeTab === 'transactions') {
+        renderTransactionsTable(currentTransactions);
+      }
+    } catch (err) {
+      console.error('Refresh error:', err);
+      showToast('Gagal memuat ringkasan data terbaru', 'error');
+    } finally {
+      if (refreshBtn) refreshBtn.classList.remove('spinning');
+    }
+  }
+
+  /**
+   * Render Mode Badge (Live vs Demo)
+   */
+  function renderModeBadge(mode) {
+    const badge = document.getElementById('modeIndicatorBadge');
+    if (!badge) return;
+    if (mode === 'live') {
+      badge.className = 'status-pill status-live';
+      badge.innerHTML = '<span class="pulse-dot"></span> Live Backend Terhubung';
+    } else {
+      badge.className = 'status-pill status-demo';
+      badge.innerHTML = '<span class="pulse-dot demo"></span> Mode Simulasi / Demo';
+    }
+  }
+
+  /**
+   * Render Top KPI Cards
+   */
+  function renderKPIs(summary) {
+    if (!summary || !summary.kpi) return;
+
+    const totalEl = document.getElementById('kpiTotalAccumulated');
+    const todayEl = document.getElementById('kpiDonationsToday');
+    const countEl = document.getElementById('kpiIncomingCount');
+    const unverifiedEl = document.getElementById('kpiUnverifiedCount');
+    const verifiedEl = document.getElementById('kpiVerifiedCount');
+
+    if (totalEl) totalEl.textContent = formatIDR(summary.kpi.total_accumulated_donations);
+    if (todayEl) todayEl.textContent = formatIDR(summary.kpi.donations_today);
+    if (countEl) countEl.textContent = summary.kpi.total_incoming_transactions + ' Transaksi';
+
+    const unverifiedCount = summary.kpi.status_counts.UNVERIFIED || 0;
+    const verifiedCount = summary.kpi.status_counts.VERIFIED || 0;
+    const reviewCount = summary.kpi.status_counts.NEEDS_REVIEW || 0;
+
+    if (unverifiedEl) unverifiedEl.textContent = `${unverifiedCount} Menunggu Rekonsiliasi`;
+    if (verifiedEl) verifiedEl.textContent = `${verifiedCount} Terverifikasi (${reviewCount} Perlu Review)`;
+  }
+
+  /**
+   * Render Recent Transactions on Overview tab
+   */
+  function renderRecentTransactions(transactions) {
+    const tbody = document.getElementById('recentTransactionsBody');
+    if (!tbody) return;
+
+    if (!transactions || transactions.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="6" class="empty-state">Belum ada transaksi donasi yang tercatat.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = transactions.slice(0, 7).map(tx => {
+      const isCredit = tx.transaction_type === 'CREDIT';
+      const amtClass = isCredit ? 'text-credit' : 'text-debit';
+      const amtSign = isCredit ? '+ ' : '- ';
+
+      return `
+        <tr>
+          <td>
+            <div class="bank-pill bank-${getBankClass(tx.bank)}">
+              ${tx.bank || 'Bank'}
+            </div>
+          </td>
+          <td>
+            <div class="tx-id">${tx.transaction_id || '-'}</div>
+            <div class="tx-date">${formatDateWIB(tx.transaction_date)}</div>
+          </td>
+          <td>
+            <div class="tx-desc">${tx.description || '-'}</div>
+            <div class="tx-acc">${tx.account_alias || '-'}</div>
+          </td>
+          <td class="text-right">
+            <span class="tx-amount ${amtClass}">${amtSign}${formatIDR(tx.amount)}</span>
+          </td>
+          <td>
+            ${renderStatusBadge(tx.verification_status)}
+          </td>
+          <td class="text-center">
+            <button class="btn-action-small" onclick="App.openReconcileModal('${tx.transaction_id}', '${tx.verification_status}')" title="Ubah status rekonsiliasi">
+              ⚙️ Rekonsiliasi
+            </button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  /**
+   * Status Badges
+   */
+  function renderStatusBadge(status) {
+    switch (status) {
+      case 'VERIFIED':
+        return '<span class="badge badge-verified">✅ Terverifikasi</span>';
+      case 'UNVERIFIED':
+        return '<span class="badge badge-unverified">⏳ Belum Rekonsiliasi</span>';
+      case 'NEEDS_REVIEW':
+        return '<span class="badge badge-review">⚠️ Perlu Review</span>';
+      case 'REJECTED':
+        return '<span class="badge badge-rejected">❌ Ditolak / Batal</span>';
+      default:
+        return `<span class="badge">${status}</span>`;
+    }
+  }
+
+  /**
+   * Full Ledger Table Setup & Filters
+   */
+  function setupFilters() {
+    const bankFilter = document.getElementById('filterBank');
+    const statusFilter = document.getElementById('filterStatus');
+    const searchInput = document.getElementById('filterSearch');
+    const dateRangeFilter = document.getElementById('filterDateRange');
+    const exportBtn = document.getElementById('btnExportCSV');
+
+    if (bankFilter) bankFilter.addEventListener('change', applyFilters);
+    if (statusFilter) statusFilter.addEventListener('change', applyFilters);
+    if (dateRangeFilter) dateRangeFilter.addEventListener('change', applyFilters);
+    if (searchInput) {
+      searchInput.addEventListener('input', debounce(applyFilters, 300));
+    }
+
+    if (exportBtn) {
+      exportBtn.addEventListener('click', exportToCSV);
+    }
+  }
+
+  function debounce(func, wait) {
+    let timeout;
+    return function(...args) {
+      clearTimeout(timeout);
+      timeout = setTimeout(() => func.apply(this, args), wait);
+    };
+  }
+
+  async function applyFilters() {
+    const bank = document.getElementById('filterBank')?.value || 'ALL';
+    const status = document.getElementById('filterStatus')?.value || 'ALL';
+    const search = document.getElementById('filterSearch')?.value || '';
+    const dateRange = document.getElementById('filterDateRange')?.value || 'ALL';
+
+    const transactions = await API.fetchTransactions({
+      bank,
+      status,
+      search
+    });
+
+    // Date range filter
+    let filtered = transactions;
+    if (dateRange !== 'ALL') {
+      const now = new Date();
+      filtered = filtered.filter(tx => {
+        const txDate = new Date(tx.transaction_date);
+        if (isNaN(txDate.getTime())) return true;
+        const diffDays = (now - txDate) / (1000 * 60 * 60 * 24);
+
+        if (dateRange === 'TODAY') return diffDays <= 1;
+        if (dateRange === '7DAYS') return diffDays <= 7;
+        if (dateRange === '30DAYS') return diffDays <= 30;
+        return true;
+      });
+    }
+
+    renderTransactionsTable(filtered);
+  }
+
+  function renderTransactionsTable(transactions) {
+    const tbody = document.getElementById('fullTransactionsBody');
+    const counter = document.getElementById('tableRowCount');
+    if (counter) counter.textContent = `Menampilkan ${transactions.length} transaksi`;
+
+    if (!tbody) return;
+
+    if (!transactions || transactions.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="8" class="empty-state">Tidak ada transaksi yang cocok dengan kriteria filter.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = transactions.map(tx => {
+      const isCredit = tx.transaction_type === 'CREDIT';
+      const amtClass = isCredit ? 'text-credit' : 'text-debit';
+      const amtSign = isCredit ? '+ ' : '- ';
+
+      return `
+        <tr>
+          <td>
+            <div class="bank-pill bank-${getBankClass(tx.bank)}">
+              ${tx.bank || 'Bank'}
+            </div>
+          </td>
+          <td>
+            <span class="mono-code">${tx.transaction_id || '-'}</span>
+          </td>
+          <td>${formatDateWIB(tx.transaction_date)}</td>
+          <td>
+            <div class="tx-desc">${tx.description || '-'}</div>
+            <div class="tx-acc">${tx.account_alias || '-'}</div>
+          </td>
+          <td>
+            <span class="source-tag">${tx.source || 'GMAIL_AUTO'}</span>
+          </td>
+          <td class="text-right">
+            <span class="tx-amount ${amtClass}">${amtSign}${formatIDR(tx.amount)}</span>
+          </td>
+          <td>${renderStatusBadge(tx.verification_status)}</td>
+          <td class="text-center">
+            <div class="action-btn-group">
+              <button class="btn-icon" onclick="App.openReconcileModal('${tx.transaction_id}', '${tx.verification_status}')" title="Ubah Status Rekonsiliasi">
+                ✏️
+              </button>
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  /**
+   * Export to CSV
+   */
+  async function exportToCSV() {
+    const transactions = await API.fetchTransactions();
+    if (!transactions || transactions.length === 0) {
+      showToast('Tidak ada data transaksi untuk diekspor', 'warning');
+      return;
+    }
+
+    const headers = [
+      'Transaction ID',
+      'Bank',
+      'Tanggal Transaksi',
+      'Tipe Transaksi',
+      'Nominal (IDR)',
+      'Keterangan',
+      'Rekening / Alias',
+      'Sumber',
+      'Status Verifikasi'
+    ];
+
+    const rows = transactions.map(t => [
+      `"${t.transaction_id}"`,
+      `"${t.bank}"`,
+      `"${t.transaction_date}"`,
+      `"${t.transaction_type}"`,
+      t.amount,
+      `"${(t.description || '').replace(/"/g, '""')}"`,
+      `"${t.account_alias}"`,
+      `"${t.source}"`,
+      `"${t.verification_status}"`
+    ]);
+
+    const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', `donasi_beasiswa_upi_${new Date().toISOString().split('T')[0]}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+
+    showToast('Laporan CSV donasi berhasil diunduh', 'success');
+  }
+
+  /**
+   * Modal: Reconcile / Change Status
+   */
+  function openReconcileModal(txId, currentStatus) {
+    const modal = document.getElementById('reconcileModal');
+    if (!modal) return;
+
+    document.getElementById('modalTxId').textContent = txId;
+    document.getElementById('modalCurrentStatus').innerHTML = renderStatusBadge(currentStatus);
+    document.getElementById('selectNewStatus').value = currentStatus;
+
+    modal.dataset.txId = txId;
+    modal.classList.add('active');
+  }
+
+  function closeReconcileModal() {
+    const modal = document.getElementById('reconcileModal');
+    if (modal) modal.classList.remove('active');
+  }
+
+  async function saveReconciliation() {
+    const modal = document.getElementById('reconcileModal');
+    if (!modal) return;
+
+    const txId = modal.dataset.txId;
+    const newStatus = document.getElementById('selectNewStatus').value;
+
+    const res = await API.updateStatus(txId, newStatus);
+    if (res.success) {
+      showToast(`Status transaksi ${txId} berhasil diperbarui menjadi ${newStatus}`, 'success');
+      closeReconcileModal();
+      await refreshDashboard();
+      if (activeTab === 'transactions') applyFilters();
+    } else {
+      showToast('Gagal memperbarui status: ' + (res.message || 'Error'), 'error');
+    }
+  }
+
+  /**
+   * Simulator UI Handlers
+   */
+  function setupSimulatorUI() {
+    // 1. Webhook Presets
+    const presetButtons = document.querySelectorAll('.btn-preset');
+    const jsonEditor = document.getElementById('webhookJsonEditor');
+    const sendWebhookBtn = document.getElementById('btnSendWebhook');
+    const webhookResponseBox = document.getElementById('webhookResponseBox');
+
+    presetButtons.forEach(btn => {
+      btn.addEventListener('click', () => {
+        presetButtons.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const key = btn.dataset.preset;
+        if (Simulator.PRESETS[key] && jsonEditor) {
+          jsonEditor.value = JSON.stringify(Simulator.PRESETS[key], null, 2);
+        }
+      });
+    });
+
+    // Default preset
+    if (jsonEditor && !jsonEditor.value) {
+      jsonEditor.value = JSON.stringify(Simulator.PRESETS.bca_500k, null, 2);
+    }
+
+    if (sendWebhookBtn) {
+      sendWebhookBtn.addEventListener('click', async () => {
+        sendWebhookBtn.disabled = true;
+        sendWebhookBtn.textContent = 'Mengirim Webhook...';
+
+        try {
+          const payload = JSON.parse(jsonEditor.value);
+          const startTime = performance.now();
+          const response = await API.submitWebhookTransaction(payload);
+          const duration = Math.round(performance.now() - startTime);
+
+          if (webhookResponseBox) {
+            const statusClass = response.status === 201 ? 'status-201' : (response.status === 409 ? 'status-409' : 'status-400');
+            webhookResponseBox.innerHTML = `
+              <div class="response-header">
+                <span class="response-status ${statusClass}">HTTP ${response.status}</span>
+                <span class="response-time">⏱️ ${duration} ms</span>
+              </div>
+              <pre class="response-json">${JSON.stringify(response.data, null, 2)}</pre>
+            `;
+          }
+
+          if (response.status === 201) {
+            showToast('✅ Webhook donasi berhasil diproses & disimpan!', 'success');
+            await refreshDashboard();
+          } else if (response.status === 409) {
+            showToast('⚠️ Terdeteksi duplikat! Transaksi tidak disimpan ulang.', 'warning');
+          } else {
+            showToast('❌ Validasi gagal: ' + JSON.stringify(response.data.errors || response.data.message), 'error');
+          }
+        } catch (err) {
+          if (webhookResponseBox) {
+            webhookResponseBox.innerHTML = `<div class="response-error">Error: JSON tidak valid atau request gagal (${err.message})</div>`;
+          }
+          showToast('JSON Payload tidak valid!', 'error');
+        } finally {
+          sendWebhookBtn.disabled = false;
+          sendWebhookBtn.textContent = '🚀 Kirim Webhook Transaksi';
+        }
+      });
+    }
+
+    // 2. Email Parser Sandbox
+    const emailTemplateSelect = document.getElementById('selectEmailTemplate');
+    const emailSenderInput = document.getElementById('inputEmailSender');
+    const emailSubjectInput = document.getElementById('inputEmailSubject');
+    const emailBodyInput = document.getElementById('inputEmailBody');
+    const btnTestParser = document.getElementById('btnTestEmailParser');
+    const parserResultBox = document.getElementById('parserResultBox');
+
+    function loadSelectedTemplate(key) {
+      const tmpl = Simulator.EMAIL_TEMPLATES[key];
+      if (tmpl) {
+        if (emailSenderInput) emailSenderInput.value = tmpl.sender;
+        if (emailSubjectInput) emailSubjectInput.value = tmpl.subject;
+        if (emailBodyInput) emailBodyInput.value = tmpl.body;
+      }
+    }
+
+    if (emailTemplateSelect) {
+      emailTemplateSelect.addEventListener('change', (e) => {
+        loadSelectedTemplate(e.target.value);
+      });
+      // Load default
+      loadSelectedTemplate('bca_credit');
+    }
+
+    if (btnTestParser) {
+      btnTestParser.addEventListener('click', () => {
+        const sender = emailSenderInput ? emailSenderInput.value : '';
+        const subject = emailSubjectInput ? emailSubjectInput.value : '';
+        const body = emailBodyInput ? emailBodyInput.value : '';
+
+        const parsed = Simulator.clientParseBankEmail(sender, subject, body);
+
+        if (parserResultBox) {
+          if (parsed.status === 'NEEDS_REVIEW') {
+            parserResultBox.innerHTML = `
+              <div class="alert-review">
+                <div class="alert-review-title">⚠️ FORMAT TIDAK DIKENALI / AMBIGU (NEEDS_REVIEW)</div>
+                <div class="alert-review-desc">${parsed.reason}</div>
+                <div class="alert-review-note">Sistem menandai transaksi ini sebagai <strong>NEEDS_REVIEW</strong> dan tidak menciptakan transaksi dengan data tebakan.</div>
+              </div>
+            `;
+          } else {
+            const isCredit = parsed.transaction_type === 'CREDIT';
+            parserResultBox.innerHTML = `
+              <div class="parsed-card">
+                <div class="parsed-card-header">
+                  <div class="bank-pill bank-${getBankClass(parsed.bank)}">${parsed.bank}</div>
+                  <span class="badge badge-${isCredit ? 'credit' : 'debit'}">${parsed.transaction_type}</span>
+                </div>
+                <div class="parsed-grid">
+                  <div class="parsed-item">
+                    <label>Nominal Ekstraksi:</label>
+                    <div class="parsed-val-strong ${isCredit ? 'text-credit' : 'text-debit'}">${formatIDR(parsed.amount)}</div>
+                  </div>
+                  <div class="parsed-item">
+                    <label>Rekening (Masked):</label>
+                    <div class="parsed-val mono">${parsed.account_alias}</div>
+                  </div>
+                  <div class="parsed-item">
+                    <label>Waktu Transaksi:</label>
+                    <div class="parsed-val">${parsed.transaction_date}</div>
+                  </div>
+                  <div class="parsed-item">
+                    <label>Status Awal:</label>
+                    <div class="parsed-val"><span class="badge badge-unverified">UNVERIFIED</span></div>
+                  </div>
+                  <div class="parsed-item full-width">
+                    <label>Keterangan / Berita:</label>
+                    <div class="parsed-val">${parsed.description}</div>
+                  </div>
+                </div>
+              </div>
+            `;
+          }
+        }
+      });
+    }
+  }
+
+  /**
+   * Settings UI Handlers
+   */
+  function setupSettingsUI() {
+    const config = API.getConfig();
+    const apiUrlInput = document.getElementById('inputApiUrl');
+    const secretKeyInput = document.getElementById('inputSecretKey');
+    const modeSelect = document.getElementById('selectAppMode');
+    const btnSaveSettings = document.getElementById('btnSaveSettings');
+    const btnResetData = document.getElementById('btnResetData');
+
+    if (apiUrlInput) apiUrlInput.value = config.apiUrl || '';
+    if (secretKeyInput) secretKeyInput.value = config.secretKey || '';
+    if (modeSelect) modeSelect.value = config.mode || 'demo';
+
+    if (btnSaveSettings) {
+      btnSaveSettings.addEventListener('click', () => {
+        const newCfg = {
+          apiUrl: apiUrlInput ? apiUrlInput.value.trim() : '',
+          secretKey: secretKeyInput ? secretKeyInput.value.trim() : '',
+          mode: modeSelect ? modeSelect.value : 'demo'
+        };
+        API.saveConfig(newCfg);
+        showToast('Pengaturan integrasi berhasil disimpan!', 'success');
+        refreshDashboard();
+      });
+    }
+
+    if (btnResetData) {
+      btnResetData.addEventListener('click', () => {
+        if (confirm('Kembalikan seluruh data transaksi simulasi ke data awal?')) {
+          API.resetLocalData();
+          showToast('Data simulasi berhasil di-reset.', 'info');
+          refreshDashboard();
+          if (activeTab === 'transactions') applyFilters();
+        }
+      });
+    }
+  }
+
+  return {
+    init,
+    refreshDashboard,
+    openReconcileModal,
+    closeReconcileModal,
+    saveReconciliation,
+    switchTab
+  };
+})();
+

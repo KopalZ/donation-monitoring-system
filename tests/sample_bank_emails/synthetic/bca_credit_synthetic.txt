@@ -1,0 +1,19 @@
+[SYNTHETIC]
+Pengirim: e-rate@bca.co.id
+Subjek: Transaksi Rekening Tabungan BCA
+
+Yth. Pengelola Beasiswa IKA UPI,
+
+Terima kasih telah menggunakan fasilitas e-Banking BCA.
+Berikut rincian transaksi rekening Anda:
+
+Nomor Rekening      : 1480-992-881
+Nama Rekening       : PENGELOLA BEASISWA IKA UPI
+Tanggal & Waktu     : 10/11/2026 14:25:10 WIB
+Jenis Transaksi     : CR (Dana Masuk)
+Nominal             : Rp 500.000,00
+Keterangan / Berita : DONASI ALUMNI ILKOM ANGKATAN 2018
+Saldo Akhir         : Rp 45.500.000,00
+
+PT Bank Central Asia Tbk
+

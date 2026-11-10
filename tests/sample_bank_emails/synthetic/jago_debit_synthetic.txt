@@ -1,0 +1,17 @@
+[SYNTHETIC]
+Pengirim: notifikasi@bankjago.id
+Subjek: Transfer ke Universitas Pendidikan Indonesia berhasil
+
+Hai Pengelola Beasiswa IKA UPI,
+
+Transfer uang kamu telah berhasil diproses:
+
+Tipe Transaksi   : Uang Keluar (Debit)
+Jumlah Uang      : Rp 1.500.000
+Dari Kantong     : Kantong Beasiswa (1021-9920-881)
+Waktu Transaksi  : 10/11/2026 10:30:00 WIB
+Catatan          : Penyaluran Bantuan SPP Mahasiswa Semester 5
+ID Transaksi     : JAGO-OUT-20261110-1030
+
+PT Bank Jago Tbk
+

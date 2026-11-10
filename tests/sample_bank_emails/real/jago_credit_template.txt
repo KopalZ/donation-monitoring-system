@@ -1,0 +1,9 @@
+[TEMPLATE EMAIL ASLI BANK JAGO - SILAKAN TEMPELKAN EMAIL ANDA DISINI SETELAH DISAMARKAN]
+Ganti nama berkas ini menjadi "jago_credit_real.txt" saat email asli sudah dimasukkan.
+
+Pengirim: [MASUKKAN ALAMAT PENGIRIM DARI GMAIL]
+Subjek: [MASUKKAN SUBJEK ASLI EMAIL DARI JAGO]
+
+[TEMPELKAN TEKS BADAN EMAIL DARI BANK JAGO DISINI]
+[Pastikan saldo akhir dan nama pribadi sudah disamarkan sesuai README_SANITASI.md]
+

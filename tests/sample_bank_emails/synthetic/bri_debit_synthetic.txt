@@ -1,0 +1,17 @@
+[SYNTHETIC]
+Pengirim: brimo@bri.co.id
+Subjek: Notifikasi Transaksi BRImo
+
+Halo Pengelola Beasiswa IKA UPI,
+
+Transaksi rekening BRI Anda telah berhasil:
+
+No. Rekening : 0012-01-098765-50-2
+Waktu        : 10/11/2026 09:15:00 WIB
+Tipe         : Transaksi Keluar (Debit)
+Nominal      : Rp 1.000.000,00
+Keterangan   : PENYALURAN DANA BANTUAN BEASISWA BATCH 2
+No. Ref      : BRI-OUT-20261110-0915
+
+Bank BRI melayani dengan setulus hati.
+

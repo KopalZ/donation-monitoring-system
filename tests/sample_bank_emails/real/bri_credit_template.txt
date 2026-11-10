@@ -1,0 +1,9 @@
+[TEMPLATE EMAIL ASLI BRI - SILAKAN TEMPELKAN EMAIL ANDA DISINI SETELAH DISAMARKAN]
+Ganti nama berkas ini menjadi "bri_credit_real.txt" saat email asli sudah dimasukkan.
+
+Pengirim: [MASUKKAN ALAMAT PENGIRIM DARI GMAIL]
+Subjek: [MASUKKAN SUBJEK ASLI EMAIL DARI BRI]
+
+[TEMPELKAN TEKS BADAN EMAIL DARI BRIMO/BRI DISINI]
+[Pastikan saldo akhir dan nama pribadi sudah disamarkan sesuai README_SANITASI.md]
+

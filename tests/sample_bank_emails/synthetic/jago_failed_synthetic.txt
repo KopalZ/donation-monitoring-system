@@ -1,0 +1,14 @@
+[SYNTHETIC]
+Pengirim: notifikasi@bankjago.id
+Subjek: Transaksi gagal diproses
+
+Hai Pengelola Beasiswa IKA UPI,
+
+Status Transaksi : Gagal
+Jumlah           : Rp 500.000
+Alasan           : Saldo kamu tidak cukup atau rekening tujuan tidak aktif
+Waktu Transaksi  : 10/11/2026 11:00:00 WIB
+
+Silakan periksa saldo dan coba kembali.
+PT Bank Jago Tbk
+
