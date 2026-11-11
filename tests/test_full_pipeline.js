@@ -31,7 +31,7 @@ const sandbox = {
   PropertiesService: {
     getScriptProperties: () => ({
       getProperty: (key) => {
-        if (key === 'MANAGEMENT_EMAILS') return 'kopolyazid@gmail.com';
+        if (key === 'MANAGEMENT_EMAILS') return 'kopalyazid@gmail.com';
         if (key === 'WEBHOOK_SECRET_KEY') return 'test_secret_123';
         if (key === 'APP_ENV') return 'TEST';
         return null;
@@ -311,7 +311,7 @@ const notifCreditRes = TransactionService.processTransaction({
 const sentAfterCredit = (mockDatabase.sentEmails || []).length;
 test('CREDIT transaction sends exactly one notification email', notifCreditRes.success === true && (sentAfterCredit - sentBeforeCredit) === 1);
 const creditEmail = mockDatabase.sentEmails[sentAfterCredit - 1];
-test('Notification recipient matches configured MANAGEMENT_EMAILS', creditEmail && creditEmail.to === 'kopolyazid@gmail.com');
+test('Notification recipient matches configured MANAGEMENT_EMAILS', creditEmail && creditEmail.to === 'kopalyazid@gmail.com');
 test('Notification subject marks a new donation', creditEmail && creditEmail.subject.indexOf('[DONASI BARU]') !== -1);
 
 // 5b. DEBIT transaction does not send an email.
@@ -363,7 +363,7 @@ const sentAfterFailed = (mockDatabase.sentEmails || []).length;
 test('TRANSACTION_FAILED email does not send notification', sentAfterFailed === sentBeforeFailed);
 
 // 5f. Default recipient is the approved temporary address.
-test('Default MANAGEMENT_EMAILS is the approved test recipient', sandbox.CONFIG.DEFAULTS.MANAGEMENT_EMAILS === 'kopolyazid@gmail.com');
+test('Default MANAGEMENT_EMAILS is the approved test recipient', sandbox.CONFIG.DEFAULTS.MANAGEMENT_EMAILS === 'kopalyazid@gmail.com');
 
 console.log('\n======================================================');
 console.log(`🏁 END-TO-END PIPELINE SUMMARY: ${pass} PASSED, ${fail} FAILED`);

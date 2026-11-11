@@ -182,7 +182,7 @@ var CONFIG = {
   DEFAULTS: {
     TIMEZONE: 'Asia/Jakarta',
     // Penerima notifikasi sementara. Script Property MANAGEMENT_EMAILS menimpa nilai ini.
-    MANAGEMENT_EMAILS: 'kopolyazid@gmail.com',
+    MANAGEMENT_EMAILS: 'kopalyazid@gmail.com',
     // Tidak ada default secret. WEBHOOK_SECRET_KEY wajib diisi di Script Properties.
     WEBHOOK_SECRET_KEY: ''
   }

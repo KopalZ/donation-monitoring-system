@@ -244,7 +244,7 @@ Agar Google Apps Script dapat memindai email notifikasi transaksi perbankan:
 4. Tambahkan properti konfigurasi berikut:
    - `APP_ENV`: `TEST` untuk demonstrasi. Jangan set `PRODUCTION` selama pengujian.
    - `SPREADSHEET_ID_TEST`: ID Spreadsheet TEST yang Anda buat di Langkah 5. Wajib diisi; TEST tidak akan fallback ke spreadsheet produksi.
-   - `MANAGEMENT_EMAILS`: Email penerima notifikasi pengurus (pisahkan dengan koma jika lebih dari satu). Nilai ini **menimpa** default di `Config.gs`. Untuk pengujian saat ini gunakan `kopolyazid@gmail.com`; default kode juga sudah diarahkan ke alamat tersebut agar tidak ada email yang terkirim ke alamat lain sebelum properti diisi.
+   - `MANAGEMENT_EMAILS`: Email penerima notifikasi pengurus (pisahkan dengan koma jika lebih dari satu). Nilai ini **menimpa** default di `Config.gs`. Untuk pengujian saat ini gunakan `kopalyazid@gmail.com`; default kode juga sudah diarahkan ke alamat tersebut agar tidak ada email yang terkirim ke alamat lain sebelum properti diisi.
    - `WEBHOOK_SECRET_KEY`: String acak panjang. Tidak ada default secret di kode; semua endpoint baca dan webhook akan menolak akses jika properti ini kosong.
 5. Jalankan fungsi inisialisasi:
    - Di editor kode, pilih fungsi `setupSpreadsheet` pada dropdown fungsi atas, lalu klik tombol **Run**.
