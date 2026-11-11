@@ -181,7 +181,8 @@ var CONFIG = {
   // Default values if ScriptProperties are not yet set
   DEFAULTS: {
     TIMEZONE: 'Asia/Jakarta',
-    MANAGEMENT_EMAILS: 'ketua.beasiswa@alumni-upi.org,bendahara.beasiswa@alumni-upi.org',
+    // Penerima notifikasi sementara. Script Property MANAGEMENT_EMAILS menimpa nilai ini.
+    MANAGEMENT_EMAILS: 'kopolyazid@gmail.com',
     // Tidak ada default secret. WEBHOOK_SECRET_KEY wajib diisi di Script Properties.
     WEBHOOK_SECRET_KEY: ''
   }

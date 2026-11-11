@@ -226,7 +226,8 @@ var TransactionService = (function() {
       execution_time_ms: Date.now() - startTime
     }, env);
 
-    // Send management alert if incoming donation (CREDIT) and in PRODUCTION mode
+    // Send management alert only for successfully saved incoming donations (CREDIT).
+    // DEBIT, duplicates, ignored, and failed transactions never reach this point.
     if (transaction.transaction_type === CONFIG.TRANSACTION_TYPE.CREDIT) {
       try {
         NotificationService.notifyIncomingDonation(transaction);

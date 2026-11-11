@@ -213,3 +213,30 @@ function testWebhookSimulation() {
   Logger.log('Test result: ' + res.getContent());
 }
 
+/**
+ * Test Function: send one notification email to MANAGEMENT_EMAILS.
+ * Does NOT write any transaction to the spreadsheet and is NOT exposed
+ * through doGet/doPost. Run manually from the Apps Script editor to verify
+ * that email delivery works with the currently configured recipient.
+ */
+function sendTestNotificationEmail() {
+  var env = getConfigProperty(CONFIG.PROP_KEYS.APP_ENV) || CONFIG.DEFAULT_ENV;
+  var testTx = {
+    transaction_id: 'TEST-NOTIF-' + new Date().getTime(),
+    bank: 'TEST',
+    transaction_date: new Date().toISOString(),
+    received_at: new Date().toISOString(),
+    transaction_type: CONFIG.TRANSACTION_TYPE.CREDIT,
+    amount: 1000,
+    description: 'UJI NOTIFIKASI - bukan donasi nyata',
+    account_alias: 'TEST-ACCOUNT',
+    source: CONFIG.TRANSACTION_SOURCE.MANUAL_INPUT,
+    verification_status: CONFIG.VERIFICATION_STATUS.UNVERIFIED
+  };
+
+  Logger.log('Environment: ' + env);
+  var result = NotificationService.notifyIncomingDonation(testTx);
+  Logger.log('Test notification result: ' + JSON.stringify(result));
+  return result;
+}
+

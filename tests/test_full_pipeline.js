@@ -31,7 +31,7 @@ const sandbox = {
   PropertiesService: {
     getScriptProperties: () => ({
       getProperty: (key) => {
-        if (key === 'MANAGEMENT_EMAILS') return 'management@alumni-upi.org';
+        if (key === 'MANAGEMENT_EMAILS') return 'kopolyazid@gmail.com';
         if (key === 'WEBHOOK_SECRET_KEY') return 'test_secret_123';
         if (key === 'APP_ENV') return 'TEST';
         return null;
@@ -293,6 +293,77 @@ test('BRI breakdown is Rp 300.000', summary.donations_by_bank.BRI === 300000);
 const publicStats = SpreadsheetService.getPublicAggregateStats();
 test('Public stats does not contain raw transactions list', publicStats.recent_transactions === undefined);
 test('Public stats contains total donation figure', publicStats.total_accumulated_donations === 6300000);
+
+console.log('\n======================================================');
+console.log('🚀 PIPELINE TEST 5: NOTIFICATION EMAIL CONDITIONS');
+console.log('======================================================');
+
+// 5a. CREDIT transaction sends exactly one notification email.
+const sentBeforeCredit = (mockDatabase.sentEmails || []).length;
+const notifCreditRes = TransactionService.processTransaction({
+  transaction_id: 'NOTIF-CREDIT-001',
+  bank: 'BCA',
+  transaction_type: 'CREDIT',
+  amount: 1000,
+  description: 'Uji notifikasi CREDIT',
+  transaction_date: '2026-11-11T09:00:00+07:00'
+}, 'WEBHOOK_SIMULATION', 'TEST');
+const sentAfterCredit = (mockDatabase.sentEmails || []).length;
+test('CREDIT transaction sends exactly one notification email', notifCreditRes.success === true && (sentAfterCredit - sentBeforeCredit) === 1);
+const creditEmail = mockDatabase.sentEmails[sentAfterCredit - 1];
+test('Notification recipient matches configured MANAGEMENT_EMAILS', creditEmail && creditEmail.to === 'kopolyazid@gmail.com');
+test('Notification subject marks a new donation', creditEmail && creditEmail.subject.indexOf('[DONASI BARU]') !== -1);
+
+// 5b. DEBIT transaction does not send an email.
+const sentBeforeDebit = (mockDatabase.sentEmails || []).length;
+const notifDebitRes = TransactionService.processTransaction({
+  transaction_id: 'NOTIF-DEBIT-001',
+  bank: 'BCA',
+  transaction_type: 'DEBIT',
+  amount: 1000,
+  description: 'Uji notifikasi DEBIT',
+  transaction_date: '2026-11-11T09:05:00+07:00'
+}, 'WEBHOOK_SIMULATION', 'TEST');
+const sentAfterDebit = (mockDatabase.sentEmails || []).length;
+test('DEBIT transaction does not send notification email', notifDebitRes.success === true && sentAfterDebit === sentBeforeDebit);
+
+// 5c. Duplicate CREDIT transaction does not resend an email.
+const sentBeforeDup = (mockDatabase.sentEmails || []).length;
+const notifDupRes = TransactionService.processTransaction({
+  transaction_id: 'NOTIF-CREDIT-001',
+  bank: 'BCA',
+  transaction_type: 'CREDIT',
+  amount: 1000,
+  description: 'Uji notifikasi CREDIT duplikat',
+  transaction_date: '2026-11-11T09:10:00+07:00'
+}, 'WEBHOOK_SIMULATION', 'TEST');
+const sentAfterDup = (mockDatabase.sentEmails || []).length;
+test('Duplicate CREDIT transaction does not resend notification', notifDupRes.duplicate === true && sentAfterDup === sentBeforeDup);
+
+// 5d. Non-transaction email does not send an email.
+const sentBeforeNonTx = (mockDatabase.sentEmails || []).length;
+TransactionService.processTransaction({
+  classification: 'NON_TRANSACTION',
+  bank: 'BCA',
+  source_message_id: 'notif_non_tx_001',
+  subject: 'Promo'
+}, 'GMAIL_AUTO', 'TEST');
+const sentAfterNonTx = (mockDatabase.sentEmails || []).length;
+test('NON_TRANSACTION email does not send notification', sentAfterNonTx === sentBeforeNonTx);
+
+// 5e. Failed transaction email does not send an email.
+const sentBeforeFailed = (mockDatabase.sentEmails || []).length;
+TransactionService.processTransaction({
+  classification: 'TRANSACTION_FAILED',
+  bank: 'BCA',
+  source_message_id: 'notif_failed_001',
+  subject: 'Transaksi Gagal'
+}, 'GMAIL_AUTO', 'TEST');
+const sentAfterFailed = (mockDatabase.sentEmails || []).length;
+test('TRANSACTION_FAILED email does not send notification', sentAfterFailed === sentBeforeFailed);
+
+// 5f. Default recipient is the approved temporary address.
+test('Default MANAGEMENT_EMAILS is the approved test recipient', sandbox.CONFIG.DEFAULTS.MANAGEMENT_EMAILS === 'kopolyazid@gmail.com');
 
 console.log('\n======================================================');
 console.log(`🏁 END-TO-END PIPELINE SUMMARY: ${pass} PASSED, ${fail} FAILED`);
