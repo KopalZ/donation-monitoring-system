@@ -31,6 +31,10 @@
           <span class="nav-icon">📊</span>
           <span>Ringkasan Eksekutif</span>
         </a>
+        <a href="#" class="nav-item" data-tab="donation">
+          <span class="nav-icon">💝</span>
+          <span>Donasi & Simulasi</span>
+        </a>
         <a href="#" class="nav-item" data-tab="transactions">
           <span class="nav-icon">📑</span>
           <span>Buku Besar Transaksi</span>
@@ -181,6 +185,131 @@
                   <!-- Populated dynamically -->
                 </tbody>
               </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- SECTION: DONATION SIMULATION -->
+        <section id="section-donation" class="view-section hidden">
+          <div class="donation-mode-banner mode-demo" id="donationModeBanner">
+            <div class="donation-mode-icon">🧪</div>
+            <div>
+              <div class="donation-mode-title" id="donationModeTitle">Mode DEMO / TEST</div>
+              <div class="donation-mode-desc" id="donationModeDesc">
+                Transaksi hanya disimulasikan di browser ini dan tidak memindahkan uang nyata.
+              </div>
+            </div>
+          </div>
+
+          <div class="donation-layout">
+            <!-- Left: Donation Form -->
+            <div class="card donation-form-card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">💝 Formulir Donasi Beasiswa</h3>
+                  <div class="card-subtitle">Isi data donatur dan nominal donasi. Tidak perlu menulis JSON.</div>
+                </div>
+              </div>
+
+              <form id="donationForm" novalidate>
+                <div class="form-group">
+                  <label for="donorName">Nama Donatur <span class="required-mark">*</span></label>
+                  <input
+                    type="text"
+                    id="donorName"
+                    class="form-input donation-input"
+                    maxlength="80"
+                    placeholder="Contoh: Ahmad Fauzi"
+                    autocomplete="name">
+                  <div class="field-error" id="errorDonorName"></div>
+                </div>
+
+                <div class="form-group">
+                  <label for="donationAmount">Nominal Donasi (Rp) <span class="required-mark">*</span></label>
+                  <div class="quick-amount-grid" id="quickAmountGrid">
+                    <button type="button" class="quick-amount-btn" data-amount="50000">Rp 50.000</button>
+                    <button type="button" class="quick-amount-btn" data-amount="100000">Rp 100.000</button>
+                    <button type="button" class="quick-amount-btn" data-amount="250000">Rp 250.000</button>
+                    <button type="button" class="quick-amount-btn" data-amount="500000">Rp 500.000</button>
+                    <button type="button" class="quick-amount-btn" data-amount="1000000">Rp 1.000.000</button>
+                    <button type="button" class="quick-amount-btn" data-amount="2000000">Rp 2.000.000</button>
+                  </div>
+                  <input
+                    type="text"
+                    id="donationAmount"
+                    class="form-input donation-input"
+                    inputmode="numeric"
+                    placeholder="Masukkan nominal lain"
+                    autocomplete="off">
+                  <div class="amount-preview" id="amountPreview">Nominal: <strong>Rp 0</strong></div>
+                  <div class="field-error" id="errorDonationAmount"></div>
+                </div>
+
+                <div class="form-group">
+                  <label for="paymentMethod">Metode Pembayaran <span class="required-mark">*</span></label>
+                  <select id="paymentMethod" class="form-select donation-input">
+                    <option value="">— Pilih bank —</option>
+                    <option value="BCA">BCA</option>
+                    <option value="MANDIRI">Mandiri</option>
+                    <option value="BNI">BNI</option>
+                    <option value="BRI">BRI</option>
+                    <option value="BSI">BSI</option>
+                    <option value="JAGO">Bank Jago</option>
+                  </select>
+                  <div class="field-error" id="errorPaymentMethod"></div>
+                </div>
+
+                <div class="form-group">
+                  <label for="donationMessage">Pesan / Doa (Opsional)</label>
+                  <textarea
+                    id="donationMessage"
+                    class="form-input donation-textarea"
+                    maxlength="200"
+                    rows="3"
+                    placeholder="Tulis pesan atau doa untuk mahasiswa penerima beasiswa..."></textarea>
+                  <div class="char-counter" id="messageCounter">0 / 200</div>
+                  <div class="field-error" id="errorDonationMessage"></div>
+                </div>
+
+                <button type="submit" class="btn-primary btn-donation-submit" id="btnDonateNow">
+                  <span id="donateNowLabel">💝 Donasi Sekarang (Simulasi)</span>
+                </button>
+                <p class="donation-disclaimer" id="donationDisclaimer">
+                  Mode DEMO/TEST: transaksi ini bukan uang nyata dan hanya menguji alur sistem.
+                </p>
+              </form>
+            </div>
+
+            <!-- Right: Status & History -->
+            <div class="donation-side">
+              <div class="card donation-status-card">
+                <div class="card-header">
+                  <div>
+                    <h3 class="card-title">📡 Status Transaksi</h3>
+                    <div class="card-subtitle">Status SUCCESS hanya muncul setelah sistem mengonfirmasi.</div>
+                  </div>
+                </div>
+                <div id="donationStatusPanel" class="donation-status-panel status-idle">
+                  <div class="donation-status-icon">🕓</div>
+                  <div>
+                    <div class="donation-status-title">Belum ada transaksi</div>
+                    <div class="donation-status-desc">Status akan muncul setelah Anda menekan tombol Donasi Sekarang.</div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card donation-history-card">
+                <div class="card-header">
+                  <div>
+                    <h3 class="card-title">🧾 Riwayat Simulasi Donasi</h3>
+                    <div class="card-subtitle">Tersimpan lokal di browser ini.</div>
+                  </div>
+                  <button class="btn-outline btn-history-clear" id="btnClearHistory" type="button">Hapus</button>
+                </div>
+                <div id="donationHistoryList" class="donation-history-list">
+                  <div class="empty-state">Belum ada riwayat simulasi donasi.</div>
+                </div>
+              </div>
             </div>
           </div>
         </section>
@@ -493,6 +622,41 @@
     </div>
   </div>
 
+  <!-- Donation Confirmation Modal -->
+  <div class="modal-overlay" id="donationConfirmModal">
+    <div class="modal-dialog donation-confirm-dialog">
+      <div class="modal-header">
+        <h3 class="modal-title">Konfirmasi Donasi</h3>
+        <button class="modal-close" type="button" onclick="Donation.closeConfirmModal()">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="confirm-summary">
+          <div class="confirm-row"><span>Nama Donatur</span><strong id="confirmName">-</strong></div>
+          <div class="confirm-row"><span>Nominal</span><strong id="confirmAmount">Rp 0</strong></div>
+          <div class="confirm-row"><span>Metode Pembayaran</span><strong id="confirmMethod">-</strong></div>
+          <div class="confirm-row"><span>Pesan / Doa</span><strong id="confirmMessage">-</strong></div>
+          <div class="confirm-row"><span>Mode</span><strong id="confirmMode">-</strong></div>
+        </div>
+
+        <div class="confirm-note confirm-note-demo" id="confirmDemoNote">
+          Ini adalah simulasi DEMO/TEST. Tidak ada uang nyata yang dipindahkan dan transaksi hanya dicatat di browser ini.
+        </div>
+
+        <div class="confirm-note confirm-note-live" id="confirmLiveNote" style="display:none;">
+          <strong>Perhatian:</strong> Mode LIVE akan mengirim transaksi CREDIT nyata ke backend dan mencatatnya pada Google Sheets.
+          <label class="confirm-checkbox">
+            <input type="checkbox" id="confirmLiveCheckbox">
+            <span>Saya memahami dan menyetujui pengiriman transaksi CREDIT nyata ini.</span>
+          </label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-outline" type="button" onclick="Donation.closeConfirmModal()">Batal</button>
+        <button class="btn-primary" type="button" id="btnConfirmDonation" onclick="Donation.confirmDonation()">Konfirmasi Donasi</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Reconciliation Modal -->
   <div class="modal-overlay" id="reconcileModal">
     <div class="modal-dialog">
@@ -540,6 +704,7 @@
   <script src="js/api.js"></script>
   <script src="js/charts.js"></script>
   <script src="js/simulator.js"></script>
+  <script src="js/donation.js"></script>
   <script src="js/app.js"></script>
 
 </body>

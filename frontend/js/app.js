@@ -79,6 +79,9 @@ const App = (function() {
     setupFilters();
     setupSimulatorUI();
     setupSettingsUI();
+    if (typeof Donation !== 'undefined' && typeof Donation.init === 'function') {
+      Donation.init();
+    }
     startLiveClock();
 
     await refreshDashboard();
@@ -146,6 +149,11 @@ const App = (function() {
       applyFilters();
     } else if (tabId === 'overview') {
       refreshDashboard();
+    } else if (tabId === 'donation') {
+      if (typeof Donation !== 'undefined' && typeof Donation.refreshModeBanner === 'function') {
+        Donation.refreshModeBanner();
+        Donation.renderHistory();
+      }
     }
   }
 
@@ -592,6 +600,16 @@ const App = (function() {
 
         try {
           const payload = JSON.parse(jsonEditor.value);
+
+          // Safety: in LIVE mode, never send a real CREDIT without explicit approval.
+          if (API.getConfig().mode === 'live' && String(payload.transaction_type || '').toUpperCase() === 'CREDIT') {
+            const approved = window.confirm('Mode LIVE: payload ini akan mengirim transaksi CREDIT nyata ke backend. Lanjutkan?');
+            if (!approved) {
+              showToast('Pengiriman transaksi LIVE dibatalkan.', 'info');
+              return;
+            }
+          }
+
           const startTime = performance.now();
           const response = await API.submitWebhookTransaction(payload);
           const duration = Math.round(performance.now() - startTime);
@@ -735,6 +753,9 @@ const App = (function() {
         }
         API.saveConfig(newCfg);
         showToast('Pengaturan integrasi berhasil disimpan!', 'success');
+        if (typeof Donation !== 'undefined' && typeof Donation.refreshModeBanner === 'function') {
+          Donation.refreshModeBanner();
+        }
         refreshDashboard();
       });
     }
