@@ -38,6 +38,47 @@ function doGet(e) {
         };
         break;
 
+      case 'programs':
+        var programsList = ProgramService.getPrograms(env);
+        responseData = {
+          success: true,
+          count: programsList.length,
+          environment: env,
+          data: programsList
+        };
+        break;
+
+      case 'program_detail':
+        var programQuery = e.parameter.id || e.parameter.slug || e.parameter.program_id;
+        if (!programQuery || String(programQuery).trim().length === 0) {
+          return createJsonResponse({
+            success: false,
+            error: 'BAD_REQUEST',
+            message: 'Parameter id atau slug program wajib disertakan.'
+          }, 400);
+        }
+
+        var cleanQuery = String(programQuery).trim();
+        var programDetail = ProgramService.getProgramById(cleanQuery, env);
+        if (!programDetail) {
+          programDetail = ProgramService.getProgramBySlug(cleanQuery, env);
+        }
+
+        if (!programDetail) {
+          return createJsonResponse({
+            success: false,
+            error: 'NOT_FOUND',
+            message: 'Program beasiswa tidak ditemukan atau sudah tidak aktif.'
+          }, 404);
+        }
+
+        responseData = {
+          success: true,
+          environment: env,
+          data: programDetail
+        };
+        break;
+
       case 'transactions':
         var txAuth = WebhookService.authorizeRequest(e);
         if (!txAuth.authorized) {
@@ -124,7 +165,16 @@ function doPost(e) {
       return createJsonResponse({ success: true, parsed: parsed }, 200);
     }
 
-    // 3. Bank Webhook (Default POST action)
+    // 3. Create Donation Order & Payment Instruction (Milestone 2.3)
+    if (action === 'create_donation') {
+      var env = (e.parameter && e.parameter.env) ? e.parameter.env : (getConfigProperty(CONFIG.PROP_KEYS.APP_ENV) || CONFIG.DEFAULT_ENV);
+      var orderPayload = JSON.parse(e.postData.contents || '{}');
+      var orderResult = DonationOrderService.createDonationOrder(orderPayload, env);
+      var orderStatus = orderResult.success ? (orderResult.idempotent_replay ? 200 : 201) : (orderResult.statusCode || 400);
+      return createJsonResponse(orderResult, orderStatus);
+    }
+
+    // 4. Bank Webhook (Default POST action)
     var webhookResult = WebhookService.handleBankWebhook(e);
     return createJsonResponse(webhookResult.body, webhookResult.status);
 
@@ -140,8 +190,18 @@ function doPost(e) {
 
 /**
  * Helper: Create JSON output with proper ContentService format
+ * Milestone 2.4.1 Note: Google Apps Script ContentService does NOT support custom HTTP transport
+ * status codes (the HTTP network layer response is always HTTP 200 OK).
+ * This helper guarantees that the application-level statusCode is always embedded inside the JSON response body
+ * so that clients (frontend / proxy) can inspect response.data.statusCode or payload.statusCode.
  */
 function createJsonResponse(data, statusCode) {
+  if (data && typeof data === 'object') {
+    var code = statusCode || data.statusCode || (data.success ? 200 : 400);
+    if (data.statusCode === undefined) {
+      data.statusCode = code;
+    }
+  }
   var output = ContentService.createTextOutput(JSON.stringify(data));
   output.setMimeType(ContentService.MimeType.JSON);
   return output;

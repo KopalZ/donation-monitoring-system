@@ -15,6 +15,9 @@ package-lock.json
 # Netlify local dev
 .netlify/
 
+# Build artifacts & distributions
+dist/
+
 # OS specific files
 .DS_Store
 Thumbs.db

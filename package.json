@@ -4,7 +4,7 @@
   "description": "Donation Monitoring & Transparency System - Pengelola Beasiswa Ikatan Alumni UPI",
   "main": "frontend/index.html",
   "scripts": {
-    "test": "node tests/run_tests.js && node tests/test_deduplication.js && node tests/test_full_pipeline.js && node tests/verify_real_fixtures.js && node tests/test_donation_ui.js"
+    "test": "node tests/run_tests.js && node tests/test_deduplication.js && node tests/test_full_pipeline.js && node tests/verify_real_fixtures.js && node tests/test_donation_ui.js && node tests/test_milestone_2_1.js && node tests/test_program_service.js && node tests/test_donation_order_service.js"
   },
   "keywords": [
     "donation-monitoring",

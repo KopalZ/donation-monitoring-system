@@ -55,6 +55,97 @@ var SpreadsheetService = (function() {
     'execution_time_ms'
   ];
 
+  // 5 New Tabs for Phase 2:
+  var SCHOLARSHIP_PROGRAM_COLUMNS = [
+    'id',
+    'code',
+    'title',
+    'slug',
+    'description',
+    'category',
+    'target_amount',
+    'collected_amount',
+    'start_date',
+    'end_date',
+    'is_active',
+    'created_at',
+    'updated_at'
+  ];
+
+  var DONOR_COLUMNS = [
+    'id',
+    'user_id',
+    'full_name',
+    'email',
+    'phone',
+    'is_alumni',
+    'alumni_faculty',
+    'alumni_graduation_year',
+    'student_id_number',
+    'is_anonymous',
+    'claim_status',
+    'created_at',
+    'updated_at'
+  ];
+
+  var DONATION_COLUMNS = [
+    'id',
+    'donation_number',
+    'idempotency_key',
+    'donor_id',
+    'program_id',
+    'target_amount',
+    'unique_code',
+    'total_amount',
+    'actual_received_amount',
+    'refunded_amount',
+    'paid_at',
+    'refunded_at',
+    'message_doa',
+    'is_message_public',
+    'message_moderation_status',
+    'is_anonymous',
+    'status',
+    'created_at',
+    'updated_at'
+  ];
+
+  var PAYMENT_COLUMNS = [
+    'id',
+    'donation_id',
+    'payment_number',
+    'idempotency_key',
+    'method_type',
+    'channel_code',
+    'amount',
+    'paid_amount',
+    'refunded_amount',
+    'status',
+    'external_reference_id',
+    'payment_instruction_url',
+    'reconciliation_decision',
+    'match_confidence_score',
+    'expires_at',
+    'grace_period_expires_at',
+    'paid_at',
+    'refunded_at',
+    'created_at',
+    'updated_at'
+  ];
+
+  var AUDIT_LOG_COLUMNS = [
+    'log_id',
+    'actor_user_id',
+    'timestamp',
+    'action',
+    'entity_type',
+    'entity_id',
+    'reason',
+    'before_state',
+    'after_state',
+    'status'
+  ];
+
   /**
    * Initializes or repairs all four required spreadsheet tabs for the given environment
    */
@@ -100,6 +191,68 @@ var SpreadsheetService = (function() {
     return { success: true, message: 'Database sheets successfully initialized for ' + (env || 'DEFAULT') };
   }
 
+  /**
+   * Initializes or repairs all nine required spreadsheet tabs for Phase 2:
+   * 4 Existing Tabs (100% Intact): Transactions, Bank Configuration, Daily Summary, Processing Logs
+   * 5 New Tabs: ScholarshipPrograms, Donors, Donations, Payments, AuditLogs
+   */
+  function setupExtendedDatabase(env) {
+    // 1. Pastikan 4 tab eksisting selalu siap dan utuh
+    setupDatabase(env);
+
+    var ss = getTargetSpreadsheet(env);
+
+    // 5. ScholarshipPrograms Tab
+    var progSheet = ss.getSheetByName(CONFIG.SHEETS.SCHOLARSHIP_PROGRAMS);
+    if (!progSheet) {
+      progSheet = ss.insertSheet(CONFIG.SHEETS.SCHOLARSHIP_PROGRAMS);
+    }
+    setupSheetHeaders(progSheet, SCHOLARSHIP_PROGRAM_COLUMNS, '#1E40AF');
+    progSheet.setFrozenRows(1);
+    progSheet.getRange('G2:H').setNumberFormat('"Rp"#,##0');
+    seedScholarshipProgramsIfEmpty(progSheet);
+
+    // 6. Donors Tab
+    var donorSheet = ss.getSheetByName(CONFIG.SHEETS.DONORS);
+    if (!donorSheet) {
+      donorSheet = ss.insertSheet(CONFIG.SHEETS.DONORS);
+    }
+    setupSheetHeaders(donorSheet, DONOR_COLUMNS, '#047857');
+    donorSheet.setFrozenRows(1);
+
+    // 7. Donations Tab
+    var donationSheet = ss.getSheetByName(CONFIG.SHEETS.DONATIONS);
+    if (!donationSheet) {
+      donationSheet = ss.insertSheet(CONFIG.SHEETS.DONATIONS);
+    }
+    setupSheetHeaders(donationSheet, DONATION_COLUMNS, '#B45309');
+    donationSheet.setFrozenRows(1);
+    donationSheet.getRange('F2:J').setNumberFormat('"Rp"#,##0');
+
+    // 8. Payments Tab
+    var paySheet = ss.getSheetByName(CONFIG.SHEETS.PAYMENTS);
+    if (!paySheet) {
+      paySheet = ss.insertSheet(CONFIG.SHEETS.PAYMENTS);
+    }
+    setupSheetHeaders(paySheet, PAYMENT_COLUMNS, '#6D28D9');
+    paySheet.setFrozenRows(1);
+    paySheet.getRange('G2:I').setNumberFormat('"Rp"#,##0');
+
+    // 9. AuditLogs Tab (Audit Trail Akuntabilitas Finansial)
+    var auditSheet = ss.getSheetByName(CONFIG.SHEETS.AUDIT_LOGS);
+    if (!auditSheet) {
+      auditSheet = ss.insertSheet(CONFIG.SHEETS.AUDIT_LOGS);
+    }
+    setupSheetHeaders(auditSheet, AUDIT_LOG_COLUMNS, '#374151');
+    auditSheet.setFrozenRows(1);
+
+    Logger.log('Setup Extended Database (9 Tabs) berhasil diinisialisasi untuk ' + (env || 'DEFAULT'));
+    return {
+      success: true,
+      message: 'Extended database (9 tabs) successfully initialized for ' + (env || 'DEFAULT')
+    };
+  }
+
   function setupSheetHeaders(sheet, columns, headerColor) {
     var lastCol = columns.length;
     var range = sheet.getRange(1, 1, 1, lastCol);
@@ -138,6 +291,60 @@ var SpreadsheetService = (function() {
         ['BSI', 'contactus@bankbsi.co.id, notifikasi@bsi.co.id', 'TRUE', '1.0.0', CONFIG.PARSER_READINESS.EXPERIMENTAL, 0, '']
       ];
       sheet.getRange(2, 1, rows.length, BANK_CONFIG_COLUMNS.length).setValues(rows);
+    }
+  }
+
+  function seedScholarshipProgramsIfEmpty(sheet) {
+    if (sheet.getLastRow() <= 1) {
+      var nowIso = new Date().toISOString();
+      var rows = [
+        [
+          'PRG-001',
+          'BEASISWA-UKT-2026',
+          'Bantuan UKT Mahasiswa Dhuafa 2026',
+          'bantuan-ukt-mahasiswa-dhuafa-2026',
+          'Bantuan pembiayaan Uang Kuliah Tunggal (UKT) untuk mahasiswa aktif UPI yang mengalami kendala ekonomi.',
+          'UKT_DHUAFA',
+          150000000,
+          0,
+          '2026-01-01',
+          '2026-12-31',
+          'TRUE',
+          nowIso,
+          nowIso
+        ],
+        [
+          'PRG-002',
+          'DANA-ABADI-2026',
+          'Dana Abadi Pendidikan IKA UPI',
+          'dana-abadi-pendidikan-ika-upi',
+          'Dana abadi beasiswa berkelanjutan untuk pengembangan prestasi akademik dan kepemimpinan mahasiswa UPI.',
+          'DANA_ABADI',
+          500000000,
+          0,
+          '2026-01-01',
+          '2030-12-31',
+          'TRUE',
+          nowIso,
+          nowIso
+        ],
+        [
+          'PRG-003',
+          'BEASISWA-TA-2026',
+          'Beasiswa Riset & Penyelesaian Tugas Akhir',
+          'beasiswa-riset-tugas-akhir-2026',
+          'Bantuan dana penelitian skripsi dan tugas akhir untuk mahasiswa tingkat akhir berprestasi.',
+          'TUGAS_AKHIR',
+          75000000,
+          0,
+          '2026-01-01',
+          '2026-12-31',
+          'TRUE',
+          nowIso,
+          nowIso
+        ]
+      ];
+      sheet.getRange(2, 1, rows.length, SCHOLARSHIP_PROGRAM_COLUMNS.length).setValues(rows);
     }
   }
 
@@ -525,8 +732,922 @@ var SpreadsheetService = (function() {
     };
   }
 
+  /**
+   * ============================================================================
+   * PHASE 2 (MILESTONE 2.1) EXTENDED DATABASE ACCESS & BUSINESS HELPERS
+   * ============================================================================
+   */
+
+  /**
+   * Returns copy of table columns for any of the 9 tabs
+   */
+  function getTableColumns(tableName) {
+    if (tableName === CONFIG.SHEETS.TRANSACTIONS) return TRANSACTION_COLUMNS.slice();
+    if (tableName === CONFIG.SHEETS.BANK_CONFIG) return BANK_CONFIG_COLUMNS.slice();
+    if (tableName === CONFIG.SHEETS.DAILY_SUMMARY) return DAILY_SUMMARY_COLUMNS.slice();
+    if (tableName === CONFIG.SHEETS.PROCESSING_LOGS) return PROCESSING_LOGS_COLUMNS.slice();
+    if (tableName === CONFIG.SHEETS.SCHOLARSHIP_PROGRAMS) return SCHOLARSHIP_PROGRAM_COLUMNS.slice();
+    if (tableName === CONFIG.SHEETS.DONORS) return DONOR_COLUMNS.slice();
+    if (tableName === CONFIG.SHEETS.DONATIONS) return DONATION_COLUMNS.slice();
+    if (tableName === CONFIG.SHEETS.PAYMENTS) return PAYMENT_COLUMNS.slice();
+    if (tableName === CONFIG.SHEETS.AUDIT_LOGS) return AUDIT_LOG_COLUMNS.slice();
+    return [];
+  }
+
+  /**
+   * Find record by ID (Column 1) in specified tab
+   */
+  function findRecordById(tableName, id, env) {
+    if (!id) return null;
+    var ss = getTargetSpreadsheet(env);
+    var sheet = ss.getSheetByName(tableName);
+    if (!sheet || sheet.getLastRow() <= 1) return null;
+
+    var cols = getTableColumns(tableName);
+    if (!cols || cols.length === 0) return null;
+
+    var data = sheet.getRange(2, 1, sheet.getLastRow() - 1, cols.length).getValues();
+    for (var i = 0; i < data.length; i++) {
+      if (String(data[i][0]).trim() === String(id).trim()) {
+        var obj = { _rowNumber: i + 2 };
+        for (var c = 0; c < cols.length; c++) {
+          obj[cols[c]] = data[i][c];
+        }
+        return obj;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Find record matching value in a specific 1-based column index (e.g. idempotency_key or code)
+   */
+  function findRecordByIndex(tableName, colIndex1Based, value, env) {
+    if (value === undefined || value === null) return null;
+    var ss = getTargetSpreadsheet(env);
+    var sheet = ss.getSheetByName(tableName);
+    if (!sheet || sheet.getLastRow() <= 1) return null;
+
+    var cols = getTableColumns(tableName);
+    if (!cols || cols.length === 0 || colIndex1Based > cols.length) return null;
+
+    var data = sheet.getRange(2, 1, sheet.getLastRow() - 1, cols.length).getValues();
+    for (var i = 0; i < data.length; i++) {
+      if (String(data[i][colIndex1Based - 1]).trim() === String(value).trim()) {
+        var obj = { _rowNumber: i + 2 };
+        for (var c = 0; c < cols.length; c++) {
+          obj[cols[c]] = data[i][c];
+        }
+        return obj;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Append a structured record object into specified tab
+   */
+  function appendRecord(tableName, recordObj, env) {
+    if (!recordObj) throw new Error('recordObj cannot be null');
+    var ss = getTargetSpreadsheet(env);
+    var sheet = ss.getSheetByName(tableName);
+    if (!sheet) {
+      setupExtendedDatabase(env);
+      sheet = ss.getSheetByName(tableName);
+    }
+    var cols = getTableColumns(tableName);
+    if (!cols || cols.length === 0) throw new Error('Unknown table: ' + tableName);
+
+    var row = [];
+    for (var i = 0; i < cols.length; i++) {
+      var colName = cols[i];
+      var val = recordObj[colName];
+      if (val === undefined || val === null) {
+        if (tableName === CONFIG.SHEETS.DONATIONS && (colName === 'actual_received_amount' || colName === 'refunded_amount')) {
+          val = 0;
+        } else if (tableName === CONFIG.SHEETS.PAYMENTS && (colName === 'paid_amount' || colName === 'refunded_amount')) {
+          val = 0;
+        } else {
+          val = '';
+        }
+      }
+      row.push(val);
+    }
+
+    sheet.appendRow(row);
+    return {
+      success: true,
+      rowNumber: sheet.getLastRow(),
+      id: recordObj.id || recordObj.log_id || recordObj.transaction_id || null
+    };
+  }
+
+  /**
+   * Update fields of record by ID in specified tab
+   */
+  function updateRecordById(tableName, id, updateObj, env) {
+    if (!id || !updateObj) return { success: false, error: 'ID and updateObj are required' };
+    var ss = getTargetSpreadsheet(env);
+    var sheet = ss.getSheetByName(tableName);
+    if (!sheet || sheet.getLastRow() <= 1) return { success: false, error: 'Table empty or not found' };
+
+    var cols = getTableColumns(tableName);
+    var data = sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).getValues();
+    var targetRow = -1;
+    for (var i = 0; i < data.length; i++) {
+      if (String(data[i][0]).trim() === String(id).trim()) {
+        targetRow = i + 2;
+        break;
+      }
+    }
+    if (targetRow === -1) {
+      return { success: false, error: 'Record with id ' + id + ' not found in ' + tableName };
+    }
+
+    for (var c = 0; c < cols.length; c++) {
+      var colName = cols[c];
+      if (updateObj.hasOwnProperty(colName)) {
+        sheet.getRange(targetRow, c + 1).setValue(updateObj[colName]);
+      }
+    }
+    return { success: true, rowNumber: targetRow, id: id };
+  }
+
+  var AUDIT_FALLBACK_KEY = 'PENDING_AUDIT_BUFFER';
+  var MAX_AUDIT_BUFFER_SIZE = 15; // Dibatasi maksimal 15 record
+  var MAX_AUDIT_BUFFER_BYTES = 7000; // Dibatasi 7.000 byte (batas aman kuota 9KB per properti PropertiesService)
+
+  var CRITICAL_AUDIT_ACTIONS = [
+    CONFIG.AUDIT_ACTIONS.UPDATE_PAYMENT_STATUS,
+    CONFIG.AUDIT_ACTIONS.VERIFY_TRANSACTION,
+    CONFIG.AUDIT_ACTIONS.REFUND_PAYMENT
+  ];
+
+  function isCriticalAuditAction(action, options) {
+    if (options && options.isCritical !== undefined) {
+      return Boolean(options.isCritical);
+    }
+    return CRITICAL_AUDIT_ACTIONS.indexOf(action) !== -1;
+  }
+
+  function getPendingAuditBuffer() {
+    try {
+      var raw = getConfigProperty(AUDIT_FALLBACK_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (e) {
+      Logger.log('Warning parsing audit buffer: ' + e.message);
+    }
+    return [];
+  }
+
+  /**
+   * Catatan Arsitektur: PropertiesService BUKAN sistem message queue atau durable database.
+   * Hanya digunakan sebagai buffer darurat sementara berkapasitas terbatas.
+   */
+  function savePendingAuditBuffer(buffer) {
+    try {
+      var props = PropertiesService.getScriptProperties();
+      if (!props) return false;
+      var jsonStr = JSON.stringify(buffer);
+      // Validasi ukuran payload nyata (bytes) dan jumlah record
+      if (jsonStr.length > MAX_AUDIT_BUFFER_BYTES || buffer.length > MAX_AUDIT_BUFFER_SIZE) {
+        Logger.log('CRITICAL: Audit buffer size limit exceeded (' + jsonStr.length + ' bytes, count: ' + buffer.length + '). Refusing to overwrite buffer to prevent data loss.');
+        return false;
+      }
+      props.setProperty(AUDIT_FALLBACK_KEY, jsonStr);
+      return true;
+    } catch (e) {
+      Logger.log('Critical error saving audit buffer to ScriptProperties: ' + e.message);
+      return false;
+    }
+  }
+
+  /**
+   * Log an event into AuditLogs tab (T-3 & Milestone 2.1.2)
+   * - Critical financial actions: FAIL SAFELY if audit cannot be recorded.
+   * - Non-critical actions: Retry once, then attempt to save into bounded ScriptProperties buffer.
+   * - If buffer is full: Refuses to drop existing records, returns detectable buffer_full status.
+   * - Never returns success: true when record is only buffered.
+   */
+  function logAudit(entry, options, env) {
+    if (!entry) throw new Error('Audit entry cannot be null');
+    options = options || {};
+    var isCritical = isCriticalAuditAction(entry.action, options);
+    var maxRetries = (typeof options.maxRetries === 'number') ? options.maxRetries : 1;
+
+    var logId = entry.log_id || ('LOG-' + Date.now() + '-' + Math.floor(100 + Math.random() * 900));
+    var timestamp = entry.timestamp || new Date().toISOString();
+    var auditRecord = {
+      log_id: logId,
+      actor_user_id: entry.actor_user_id || 'SYSTEM',
+      timestamp: timestamp,
+      action: entry.action || 'UNKNOWN_ACTION',
+      entity_type: entry.entity_type || 'system',
+      entity_id: entry.entity_id || '-',
+      reason: entry.reason || '',
+      before_state: typeof entry.before_state === 'object' ? JSON.stringify(entry.before_state) : (entry.before_state || ''),
+      after_state: typeof entry.after_state === 'object' ? JSON.stringify(entry.after_state) : (entry.after_state || ''),
+      status: entry.status || 'SUCCESS'
+    };
+
+    var attempts = 0;
+    var lastError = null;
+
+    while (attempts <= maxRetries) {
+      try {
+        appendRecord(CONFIG.SHEETS.AUDIT_LOGS, auditRecord, env);
+        return {
+          success: true,
+          log_id: logId,
+          attempts: attempts + 1,
+          retried: attempts > 0
+        };
+      } catch (err) {
+        lastError = err;
+        attempts++;
+        if (attempts <= maxRetries) {
+          Logger.log('Audit write attempt ' + attempts + ' failed: ' + err.message + '. Retrying...');
+        }
+      }
+    }
+
+    // All retries failed
+    if (isCritical) {
+      Logger.log('CRITICAL AUDIT FAILURE: Gagal mencatat audit finansial kritis (' + (lastError ? lastError.message : 'Unknown') + ').');
+      var critError = new Error('CRITICAL_AUDIT_FAILED: Gagal mencatat audit finansial kritis: ' + (lastError ? lastError.message : 'Unknown'));
+      critError.log_id = logId;
+      critError.isCritical = true;
+      if (options.throwOnError !== false) {
+        throw critError;
+      }
+      return {
+        success: false,
+        isCritical: true,
+        log_id: logId,
+        error: critError.message,
+        abort: true
+      };
+    }
+
+    // Operasi non-kritis (e.g. CREATE_DONATION publik): Simpan ke fallback persistent buffer
+    var buffer = getPendingAuditBuffer();
+    var testBuffer = buffer.concat([auditRecord]);
+    var candidatePayload = JSON.stringify(testBuffer);
+
+    // Periksa apakah kapasitas buffer tercapai (jumlah record atau batas byte nyata)
+    if (buffer.length >= MAX_AUDIT_BUFFER_SIZE || candidatePayload.length > MAX_AUDIT_BUFFER_BYTES) {
+      // Buffer penuh: pertahankan seluruh data yang sudah ada, JANGAN buang data tertua!
+      Logger.log('CRITICAL: Audit buffer is FULL (count: ' + buffer.length + ', bytes: ' + JSON.stringify(buffer).length + '). Refusing to drop existing records. Manual recovery needed. Dropped log_id: ' + logId);
+      return {
+        success: false,
+        non_blocking: true,
+        buffered: false,
+        buffer_full: true,
+        log_id: logId,
+        warning: 'AUDIT_BUFFER_FULL: Audit record could not be persisted or buffered. Buffer capacity reached.',
+        error: 'BUFFER_CAPACITY_EXCEEDED'
+      };
+    }
+
+    // Masih ada ruang: simpan record baru ke buffer
+    auditRecord.status = 'BUFFERED_PENDING';
+    buffer.push(auditRecord);
+    var savedOk = savePendingAuditBuffer(buffer);
+
+    if (!savedOk) {
+      return {
+        success: false,
+        non_blocking: true,
+        buffered: false,
+        buffer_full: false,
+        log_id: logId,
+        warning: 'AUDIT_SAVE_FAILED: Failed to write to ScriptProperties buffer.',
+        error: 'SCRIPT_PROPERTIES_SAVE_ERROR'
+      };
+    }
+
+    Logger.log('Warning: Non-critical audit write failed. Saved to persistent fallback buffer: ' + logId);
+    return {
+      success: false, // Tidak menyatakan sukses karena belum masuk tab AuditLogs
+      non_blocking: true,
+      buffered: true,
+      buffer_full: false,
+      log_id: logId,
+      warning: 'Audit saved to persistent fallback buffer awaiting flush',
+      error: lastError ? lastError.message : 'Unknown'
+    };
+  }
+
+  /**
+   * Flush pending audits from fallback buffer to AuditLogs tab (T-3 & Milestone 2.1.4)
+   * - Uses LockService.getScriptLock(10000) for concurrency safety.
+   * - Ensures lock is ALWAYS released via finally block.
+   * - Lock acquisition failure strictly preserves buffer (no silent deletion).
+   * - Uses log_id as idempotency key to prevent duplication on retried/recovered runs.
+   * - Limitation: log_id deduplication relies on findRecordById linear scan over AuditLogs tab.
+   */
+  function flushPendingAudits(env) {
+    var lock = null;
+    try {
+      if (typeof LockService !== 'undefined' && LockService.getScriptLock) {
+        lock = LockService.getScriptLock();
+        var hasLock = lock.tryLock(10000);
+        if (!hasLock) {
+          Logger.log('WARNING: Could not acquire ScriptLock for flushPendingAudits within 10s. Preserving buffer to avoid race condition.');
+          var curBuf = getPendingAuditBuffer();
+          return {
+            success: false,
+            flushed: 0,
+            pending: curBuf.length,
+            skipped_duplicates: 0,
+            locked: false,
+            error: 'LOCK_ACQUISITION_TIMEOUT'
+          };
+        }
+      }
+    } catch (e) {
+      Logger.log('Error acquiring ScriptLock in flushPendingAudits: ' + e.message);
+      return {
+        success: false,
+        flushed: 0,
+        pending: getPendingAuditBuffer().length,
+        skipped_duplicates: 0,
+        locked: false,
+        error: 'LOCK_SERVICE_ERROR: ' + e.message
+      };
+    }
+
+    try {
+      var buffer = getPendingAuditBuffer();
+      if (buffer.length === 0) {
+        return { success: true, buffer_saved: true, flushed: 0, pending: 0, skipped_duplicates: 0, locked: true };
+      }
+
+      var remaining = [];
+      var flushedCount = 0;
+      var skippedCount = 0;
+
+      for (var i = 0; i < buffer.length; i++) {
+        var item = buffer[i];
+        try {
+          // Idempotency: skip if log_id already exists in AuditLogs tab
+          var existing = findRecordById(CONFIG.SHEETS.AUDIT_LOGS, item.log_id, env);
+          if (existing) {
+            skippedCount++;
+            // Already written previously, safely discard from remaining buffer
+            continue;
+          }
+
+          item.status = 'RECOVERED';
+          appendRecord(CONFIG.SHEETS.AUDIT_LOGS, item, env);
+          flushedCount++;
+        } catch (err) {
+          Logger.log('Error flushing audit log ' + item.log_id + ': ' + err.message);
+          // Write failed: retain item in buffer to prevent data loss
+          remaining.push(item);
+        }
+      }
+
+      var saveOk = savePendingAuditBuffer(remaining);
+      return {
+        success: (remaining.length === 0 && saveOk),
+        buffer_saved: saveOk,
+        flushed: flushedCount,
+        pending: remaining.length,
+        skipped_duplicates: skippedCount,
+        locked: true
+      };
+    } finally {
+      if (lock) {
+        try {
+          lock.releaseLock();
+        } catch (relErr) {
+          Logger.log('Error releasing ScriptLock in flushPendingAudits: ' + relErr.message);
+        }
+      }
+    }
+  }
+
+  /**
+   * Helper: Parses and validates a financial pair (actual_received, refund) under strict fail-closed rules.
+   * Milestone 2.4.2 Fail-Closed Financial Validation:
+   * 1. Valid numbers: non-negative finite number or valid non-empty numeric string.
+   * 2. Invalid inputs: null, undefined, '', boolean, NaN, Infinity, negative values, non-numeric strings.
+   * 3. An invalid actual_received -> valid = false, net_amount = 0.
+   * 4. An invalid refund -> valid = false, net_amount = 0.
+   * 5. Refund > actual_received -> valid = false, net_amount = 0 (REFUND_EXCEEDS_RECEIVED).
+   * 6. Both valid AND 0 <= refund <= actual_received -> valid = true, net_amount = actual_received - refund.
+   * 7. Returns detailed audit information for non-valid rows.
+   */
+  function parseAndValidateFinancialPair(rawReceived, rawRefund) {
+    function parseSingleAmount(val) {
+      if (val === null || val === undefined || typeof val === 'boolean') {
+        return { valid: false, reason: 'NULL_OR_BOOLEAN' };
+      }
+      if (typeof val === 'string' && val.trim() === '') {
+        return { valid: false, reason: 'EMPTY_STRING' };
+      }
+      var num = Number(val);
+      if (isNaN(num)) {
+        return { valid: false, reason: 'NAN' };
+      }
+      if (!isFinite(num)) {
+        return { valid: false, reason: 'INFINITY' };
+      }
+      if (num < 0) {
+        return { valid: false, reason: 'NEGATIVE' };
+      }
+      return { valid: true, value: num };
+    }
+
+    var rParsed = parseSingleAmount(rawReceived);
+    if (!rParsed.valid) {
+      return {
+        valid: false,
+        net_amount: 0,
+        error: 'INVALID_ACTUAL_RECEIVED',
+        reason: rParsed.reason,
+        raw_received: rawReceived,
+        raw_refund: rawRefund
+      };
+    }
+
+    var fParsed = parseSingleAmount(rawRefund);
+    if (!fParsed.valid) {
+      return {
+        valid: false,
+        net_amount: 0,
+        error: 'INVALID_REFUNDED_AMOUNT',
+        reason: fParsed.reason,
+        raw_received: rawReceived,
+        raw_refund: rawRefund
+      };
+    }
+
+    var received = rParsed.value;
+    var refund = fParsed.value;
+
+    if (refund > received) {
+      return {
+        valid: false,
+        net_amount: 0,
+        error: 'REFUND_EXCEEDS_RECEIVED',
+        reason: 'REFUND_EXCEEDS_RECEIVED',
+        received: received,
+        refund: refund,
+        raw_received: rawReceived,
+        raw_refund: rawRefund
+      };
+    }
+
+    return {
+      valid: true,
+      net_amount: received - refund,
+      received: received,
+      refund: refund,
+      classification: (received === 0 && refund === 0) ? 'ZERO_AMOUNT' :
+                      (refund === 0) ? 'NO_REFUND' :
+                      (refund === received) ? 'FULL_REFUND' : 'PARTIAL_REFUND'
+    };
+  }
+
+  /**
+   * Helper: Calculates net verified collected amount under strict fail-closed rules (Milestone 2.4.2).
+   * - Valid actual received and valid refund: calculates actual_received - refund.
+   * - Invalid actual received: contributes Rp 0.
+   * - Invalid refund (null, undefined, '', boolean, NaN, Infinity, string): contributes Rp 0.
+   * - Negative refund: contributes Rp 0.
+   * - Refund > actual received: contributes Rp 0.
+   * Never silently treats an invalid refund as 0 or inflates the collected total.
+   */
+  function calculateNetCollectedAmount(rawReceived, rawRefund) {
+    var pair = parseAndValidateFinancialPair(rawReceived, rawRefund);
+    return pair.valid ? pair.net_amount : 0;
+  }
+
+  /**
+   * Gets total collected amount for a program (T-4 Rule)
+   * Single Source of Truth (SSOT): ONLY sums Donations tab where status = PAID or PARTIAL.
+   * Formula: sum(max(0, actual_received_amount - refunded_amount)).
+   * Strictly NO fallback to target_amount if actual_received_amount is missing or zero.
+   * Does NOT query Payments or Transactions.
+   */
+  function getProgramCollectedTotal(programId, env) {
+    if (!programId) return 0;
+    var ss = getTargetSpreadsheet(env);
+    var donationSheet = ss.getSheetByName(CONFIG.SHEETS.DONATIONS);
+    if (!donationSheet || donationSheet.getLastRow() <= 1) return 0;
+
+    var cols = getTableColumns(CONFIG.SHEETS.DONATIONS);
+    var progIdx = cols.indexOf('program_id');
+    var statusIdx = cols.indexOf('status');
+    var actualIdx = cols.indexOf('actual_received_amount');
+    var refundIdx = cols.indexOf('refunded_amount');
+
+    var rows = donationSheet.getRange(2, 1, donationSheet.getLastRow() - 1, cols.length).getValues();
+    var total = 0;
+
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      var rProg = String(row[progIdx]).trim();
+      var rStatus = String(row[statusIdx]).trim().toUpperCase();
+
+      // Aturan T-4: Hanya status PAID dan PARTIAL yang dihitung sebagai dana masuk
+      if (rProg === String(programId).trim() &&
+          (rStatus === CONFIG.DONATION_STATUS.PAID || rStatus === CONFIG.DONATION_STATUS.PARTIAL)) {
+
+        var netAmount = calculateNetCollectedAmount(row[actualIdx], row[refundIdx]);
+        total += netAmount;
+      }
+    }
+
+    return Math.max(0, total);
+  }
+
+  /**
+   * Batch calculates collected totals for all scholarship programs in 1 single pass (Milestone 2.4).
+   * Eliminates the N+1 spreadsheet reads pattern in ProgramService.getPrograms().
+   * Parity Guaranteed: Uses the exact same SSOT calculation as getProgramCollectedTotal().
+   * Returns a dictionary: { [program_id]: total_collected_amount }
+   */
+  function getAllProgramsCollectedTotals(env) {
+    var ss = getTargetSpreadsheet(env);
+    var donationSheet = ss.getSheetByName(CONFIG.SHEETS.DONATIONS);
+    var totals = {};
+    if (!donationSheet || donationSheet.getLastRow() <= 1) return totals;
+
+    var cols = getTableColumns(CONFIG.SHEETS.DONATIONS);
+    var progIdx = cols.indexOf('program_id');
+    var statusIdx = cols.indexOf('status');
+    var actualIdx = cols.indexOf('actual_received_amount');
+    var refundIdx = cols.indexOf('refunded_amount');
+
+    var rows = donationSheet.getRange(2, 1, donationSheet.getLastRow() - 1, cols.length).getValues();
+
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      var rProg = String(row[progIdx]).trim();
+      if (!rProg) continue;
+      var rStatus = String(row[statusIdx]).trim().toUpperCase();
+
+      if (rStatus === CONFIG.DONATION_STATUS.PAID || rStatus === CONFIG.DONATION_STATUS.PARTIAL) {
+        var netAmount = calculateNetCollectedAmount(row[actualIdx], row[refundIdx]);
+        totals[rProg] = (totals[rProg] || 0) + netAmount;
+      }
+    }
+
+    return totals;
+  }
+
+  /**
+   * Validates whether a proposed donation status transition is allowed (Milestone 2.4 Hardening)
+   * Based on Section 2 State Transition Validation Matrix in docs/product/data-model.md
+   */
+  function isValidDonationStatusTransition(currentStatus, newStatus) {
+    var from = String(currentStatus || '').trim().toUpperCase();
+    var to = String(newStatus || '').trim().toUpperCase();
+
+    if (!from || !to) return false;
+
+    var validStatuses = [
+      CONFIG.DONATION_STATUS.PENDING,
+      CONFIG.DONATION_STATUS.PAID,
+      CONFIG.DONATION_STATUS.PARTIAL,
+      CONFIG.DONATION_STATUS.EXPIRED,
+      CONFIG.DONATION_STATUS.CANCELLED,
+      CONFIG.DONATION_STATUS.REFUNDED,
+      CONFIG.DONATION_STATUS.IN_DOUBT
+    ];
+
+    if (validStatuses.indexOf(from) === -1 || validStatuses.indexOf(to) === -1) {
+      return false;
+    }
+
+    if (from === to) return true; // Idempotent same-state
+
+    var ALLOWED_TRANSITIONS = {
+      'PENDING': ['PAID', 'PARTIAL', 'CANCELLED', 'EXPIRED', 'IN_DOUBT'],
+      'PARTIAL': ['PAID', 'REFUNDED'],
+      'PAID': ['REFUNDED'],
+      'IN_DOUBT': ['CANCELLED', 'PAID'],
+      'EXPIRED': [],
+      'CANCELLED': [],
+      'REFUNDED': []
+    };
+
+    var allowed = ALLOWED_TRANSITIONS[from];
+    if (!allowed) return false;
+    return allowed.indexOf(to) !== -1;
+  }
+
+  /**
+   * Validates whether a proposed payment status transition is allowed (Milestone 2.4 Hardening)
+   * Based on Section 2 State Transition Validation Matrix in docs/product/data-model.md
+   */
+  function isValidPaymentStatusTransition(currentStatus, newStatus) {
+    var from = String(currentStatus || '').trim().toUpperCase();
+    var to = String(newStatus || '').trim().toUpperCase();
+
+    if (!from || !to) return false;
+
+    var validStatuses = [
+      CONFIG.PAYMENT_STATUS.INITIATED,
+      CONFIG.PAYMENT_STATUS.PENDING,
+      CONFIG.PAYMENT_STATUS.SUCCESS,
+      CONFIG.PAYMENT_STATUS.FAILED,
+      CONFIG.PAYMENT_STATUS.EXPIRED,
+      CONFIG.PAYMENT_STATUS.REFUNDED
+    ];
+
+    if (validStatuses.indexOf(from) === -1 || validStatuses.indexOf(to) === -1) {
+      return false;
+    }
+
+    if (from === to) return true; // Idempotent same-state
+
+    var ALLOWED_TRANSITIONS = {
+      'INITIATED': ['PENDING', 'FAILED', 'EXPIRED'],
+      'PENDING': ['SUCCESS', 'FAILED', 'EXPIRED'],
+      'SUCCESS': ['REFUNDED'],
+      'FAILED': [],
+      'EXPIRED': [],
+      'REFUNDED': []
+    };
+
+    var allowed = ALLOWED_TRANSITIONS[from];
+    if (!allowed) return false;
+    return allowed.indexOf(to) !== -1;
+  }
+
+  /**
+   * Validates and classifies financial amounts for actual received, refund, and optional target (Milestone 2.4.2)
+   * Enforces 100% consistency with calculateNetCollectedAmount via shared parseAndValidateFinancialPair.
+   * Pure function: does NOT mutate data.
+   */
+  function validateFinancialAmounts(actualReceived, refundedAmount, targetAmount) {
+    var pair = parseAndValidateFinancialPair(actualReceived, refundedAmount);
+    if (!pair.valid) {
+      var errType = (pair.error === 'REFUND_EXCEEDS_RECEIVED') ? 'REFUND_EXCEEDS_RECEIVED' : 'INVALID_NUMERIC_OR_NEGATIVE';
+      var msg = (pair.error === 'REFUND_EXCEEDS_RECEIVED')
+        ? 'Nilai refund (' + pair.raw_refund + ') tidak boleh melebihi jumlah yang diterima (' + pair.raw_received + ').'
+        : 'Nominal aktual diterima dan refund harus berupa angka non-negatif yang valid (bukan null, boolean, empty, NaN, Infinity, atau negatif).';
+      return {
+        valid: false,
+        error: errType,
+        message: msg,
+        details: pair
+      };
+    }
+
+    var target = null;
+    if (targetAmount !== null && targetAmount !== undefined && targetAmount !== '') {
+      if (typeof targetAmount === 'boolean') {
+        return {
+          valid: false,
+          error: 'INVALID_NUMERIC_OR_NEGATIVE',
+          message: 'Nominal target tidak boleh berupa boolean.'
+        };
+      }
+      var numTarget = Number(targetAmount);
+      if (isNaN(numTarget) || !isFinite(numTarget) || numTarget < 0) {
+        return {
+          valid: false,
+          error: 'INVALID_NUMERIC_OR_NEGATIVE',
+          message: 'Nominal target harus berupa angka non-negatif yang valid.'
+        };
+      }
+      target = numTarget;
+    }
+
+    var result = {
+      valid: true,
+      classification: pair.classification,
+      actual_received: pair.received,
+      refunded: pair.refund,
+      net_amount: pair.net_amount
+    };
+    if (target !== null) {
+      result.target_amount = target;
+      result.is_underpaid = (pair.received < target);
+      result.is_overpaid = (pair.received > target);
+    }
+    return result;
+  }
+
+  /**
+   * Validates semantic compatibility between donation status and payment status (Milestone 2.4.1)
+   * Reconciles the distinct enums:
+   * Donations: PENDING, PAID, PARTIAL, EXPIRED, CANCELLED, REFUNDED, IN_DOUBT
+   * Payments:  INITIATED, PENDING, SUCCESS, FAILED, EXPIRED, REFUNDED
+   */
+  function isConsistentDonationPaymentStatus(donationStatus, paymentStatus) {
+    var d = String(donationStatus || '').trim().toUpperCase();
+    var p = String(paymentStatus || '').trim().toUpperCase();
+
+    if (!d || !p) return false;
+
+    var validDonationStatuses = [
+      CONFIG.DONATION_STATUS.PENDING,
+      CONFIG.DONATION_STATUS.PAID,
+      CONFIG.DONATION_STATUS.PARTIAL,
+      CONFIG.DONATION_STATUS.EXPIRED,
+      CONFIG.DONATION_STATUS.CANCELLED,
+      CONFIG.DONATION_STATUS.REFUNDED,
+      CONFIG.DONATION_STATUS.IN_DOUBT
+    ];
+    var validPaymentStatuses = [
+      CONFIG.PAYMENT_STATUS.INITIATED,
+      CONFIG.PAYMENT_STATUS.PENDING,
+      CONFIG.PAYMENT_STATUS.SUCCESS,
+      CONFIG.PAYMENT_STATUS.FAILED,
+      CONFIG.PAYMENT_STATUS.EXPIRED,
+      CONFIG.PAYMENT_STATUS.REFUNDED
+    ];
+
+    if (validDonationStatuses.indexOf(d) === -1 || validPaymentStatuses.indexOf(p) === -1) {
+      return false;
+    }
+
+    switch (d) {
+      case CONFIG.DONATION_STATUS.PENDING:
+        // Order waiting for payment transfer: payment is either INITIATED or PENDING
+        return (p === CONFIG.PAYMENT_STATUS.INITIATED || p === CONFIG.PAYMENT_STATUS.PENDING);
+
+      case CONFIG.DONATION_STATUS.PAID:
+        // Donation marked paid: payment must be SUCCESS
+        return (p === CONFIG.PAYMENT_STATUS.SUCCESS);
+
+      case CONFIG.DONATION_STATUS.PARTIAL:
+        // Donation partially paid: payment is SUCCESS (funds captured) or PENDING (awaiting remainder)
+        return (p === CONFIG.PAYMENT_STATUS.SUCCESS || p === CONFIG.PAYMENT_STATUS.PENDING);
+
+      case CONFIG.DONATION_STATUS.CANCELLED:
+        // Donation cancelled: payment is FAILED, EXPIRED, or INITIATED (cancelled before payment attempt)
+        // Strictly NEVER SUCCESS or REFUNDED
+        return (p === CONFIG.PAYMENT_STATUS.FAILED || p === CONFIG.PAYMENT_STATUS.EXPIRED || p === CONFIG.PAYMENT_STATUS.INITIATED);
+
+      case CONFIG.DONATION_STATUS.EXPIRED:
+        // Donation expired: payment is EXPIRED or FAILED
+        // Strictly NEVER SUCCESS, INITIATED, PENDING, or REFUNDED
+        return (p === CONFIG.PAYMENT_STATUS.EXPIRED || p === CONFIG.PAYMENT_STATUS.FAILED);
+
+      case CONFIG.DONATION_STATUS.REFUNDED:
+        // Donation refunded: payment must be REFUNDED
+        return (p === CONFIG.PAYMENT_STATUS.REFUNDED);
+
+      case CONFIG.DONATION_STATUS.IN_DOUBT:
+        // IN_DOUBT occurs when payment creation failed and compensating rollback failed.
+        // Payment is FAILED, INITIATED, or PENDING awaiting manual resolution.
+        // It is strictly NEVER SUCCESS or REFUNDED.
+        return (p === CONFIG.PAYMENT_STATUS.FAILED || p === CONFIG.PAYMENT_STATUS.INITIATED || p === CONFIG.PAYMENT_STATUS.PENDING);
+
+      default:
+        return false;
+    }
+  }
+
+  /**
+   * Check if unique code is in retention window (T-1 & Milestone 2.1.2)
+   * 1. PENDING, EXPIRED, CANCELLED: locked for at least 48 hours since created_at.
+   * 2. PAID and PARTIAL: locked for 30 days strictly since paid_at (NOT updated_at).
+   * 3. REFUNDED: locked for 30 days based on explicit refunded_at (fallback: paid_at, created_at).
+   * 4. CANCELLED is NEVER freed immediately.
+   * 5. Invalid or missing timestamp -> fail-safe: return true (locked).
+   * 6. nowMs parameter allows deterministic boundary testing.
+   */
+  function isUniqueCodeInRetentionWindow(baseAmount, code, retentionDays, env, nowMs) {
+    if (!code) return false;
+    var ss = getTargetSpreadsheet(env);
+    var donationSheet = ss.getSheetByName(CONFIG.SHEETS.DONATIONS);
+    if (!donationSheet || donationSheet.getLastRow() <= 1) return false;
+
+    var cols = getTableColumns(CONFIG.SHEETS.DONATIONS);
+    var targetIdx = cols.indexOf('target_amount');
+    var codeIdx = cols.indexOf('unique_code');
+    var statusIdx = cols.indexOf('status');
+    var createdIdx = cols.indexOf('created_at');
+    var paidAtIdx = cols.indexOf('paid_at');
+    var refundedAtIdx = cols.indexOf('refunded_at');
+
+    var rows = donationSheet.getRange(2, 1, donationSheet.getLastRow() - 1, cols.length).getValues();
+    var currentMs = (typeof nowMs === 'number' && !isNaN(nowMs)) ? nowMs : Date.now();
+
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      var rCode = Number(row[codeIdx]);
+      if (rCode !== Number(code)) {
+        continue;
+      }
+
+      var rAmount = Number(row[targetIdx]);
+      if (baseAmount !== undefined && baseAmount !== null && Number(baseAmount) !== rAmount) {
+        continue;
+      }
+
+      var rStatus = String(row[statusIdx]).trim().toUpperCase();
+      var lockDurationMs = 0;
+      var timeFieldVal = '';
+
+      if (rStatus === CONFIG.DONATION_STATUS.PENDING ||
+          rStatus === CONFIG.DONATION_STATUS.EXPIRED ||
+          rStatus === CONFIG.DONATION_STATUS.CANCELLED ||
+          rStatus === CONFIG.DONATION_STATUS.IN_DOUBT) {
+        // T-1 Aturan 1: PENDING, EXPIRED, CANCELLED, IN_DOUBT terkunci minimal 48 jam sejak created_at
+        lockDurationMs = 48 * 60 * 60 * 1000;
+        timeFieldVal = row[createdIdx];
+      } else if (rStatus === CONFIG.DONATION_STATUS.PAID ||
+                 rStatus === CONFIG.DONATION_STATUS.PARTIAL) {
+        // T-1 Aturan 2: PAID dan PARTIAL WAJIB menggunakan paid_at sebagai awal retensi 30 hari.
+        // Dilarang memakai updated_at!
+        var paidDays = retentionDays || CONFIG.UNIQUE_CODE.RETENTION_DAYS || 30;
+        lockDurationMs = paidDays * 24 * 60 * 60 * 1000;
+        timeFieldVal = (paidAtIdx !== -1) ? row[paidAtIdx] : '';
+      } else if (rStatus === CONFIG.DONATION_STATUS.REFUNDED) {
+        // Milestone 2.1.4: Retensi 30 hari REFUNDED wajib menggunakan refunded_at eksplisit.
+        // Dilarang menganggap created_at atau paid_at sebagai waktu refund karena berisiko
+        // membebaskan kode terlalu cepat (premature release).
+        // Jika refunded_at kosong atau invalid, fail-safe: kode tetap terkunci.
+        var refDays = retentionDays || CONFIG.UNIQUE_CODE.RETENTION_DAYS || 30;
+        lockDurationMs = refDays * 24 * 60 * 60 * 1000;
+        timeFieldVal = (refundedAtIdx !== -1) ? row[refundedAtIdx] : '';
+      } else {
+        // Status tidak dikenal: fail-safe kunci minimal 48 jam
+        lockDurationMs = 48 * 60 * 60 * 1000;
+        timeFieldVal = row[createdIdx];
+      }
+
+      // T-1 Aturan 5: Jika timestamp tidak valid atau tidak tersedia -> fail-safe lock
+      if (!timeFieldVal) {
+        return true;
+      }
+      var timeMs = new Date(timeFieldVal).getTime();
+      if (isNaN(timeMs)) {
+        return true;
+      }
+
+      // Periksa apakah masih dalam jendela lockout/retensi
+      if (currentMs - timeMs < lockDurationMs) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /**
+   * Message Doa Sanitization, Validation & Privacy Control (Ketentuan 4)
+   * Validates length, checks for sensitive PII (emails/phone numbers), and controls public visibility.
+   */
+  function sanitizeAndValidateMessageDoa(messageDoa, isMessagePublic) {
+    if (!messageDoa || typeof messageDoa !== 'string') {
+      return {
+        message_doa: '',
+        is_message_public: false,
+        message_moderation_status: CONFIG.MESSAGE_MODERATION_STATUS.APPROVED,
+        valid: true,
+        contains_pii: false
+      };
+    }
+
+    var clean = messageDoa.trim();
+    if (clean.length > 200) {
+      return {
+        message_doa: clean.substring(0, 200),
+        is_message_public: false,
+        message_moderation_status: CONFIG.MESSAGE_MODERATION_STATUS.REJECTED,
+        valid: false,
+        error: 'Pesan doa melebihi batas maksimal 200 karakter.'
+      };
+    }
+
+    var phoneRegex = /(\+62|62|08)[0-9]{8,12}/g;
+    var emailRegex = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
+
+    var containsPii = phoneRegex.test(clean) || emailRegex.test(clean);
+    var moderationStatus = CONFIG.MESSAGE_MODERATION_STATUS.APPROVED;
+    var publicFlag = (isMessagePublic === true || isMessagePublic === 'TRUE');
+
+    if (containsPii) {
+      // If prayer contains raw contact info, hold for moderation and set private
+      moderationStatus = CONFIG.MESSAGE_MODERATION_STATUS.PENDING_REVIEW;
+      publicFlag = false;
+    }
+
+    return {
+      message_doa: clean,
+      is_message_public: publicFlag,
+      message_moderation_status: moderationStatus,
+      valid: true,
+      contains_pii: containsPii
+    };
+  }
+
   return {
     setupDatabase: setupDatabase,
+    setupExtendedDatabase: setupExtendedDatabase,
     saveTransaction: saveTransaction,
     logProcessing: logProcessing,
     transactionExists: transactionExists,
@@ -536,6 +1657,35 @@ var SpreadsheetService = (function() {
     updateTransactionStatus: updateTransactionStatus,
     getDashboardSummary: getDashboardSummary,
     getPublicAggregateStats: getPublicAggregateStats,
-    updateDailySummary: updateDailySummary
+    updateDailySummary: updateDailySummary,
+    // Phase 2 Milestone 2.1 additions:
+    getTableColumns: getTableColumns,
+    findRecordById: findRecordById,
+    findRecordByIndex: findRecordByIndex,
+    appendRecord: appendRecord,
+    updateRecordById: updateRecordById,
+    logAudit: logAudit,
+    flushPendingAudits: flushPendingAudits,
+    calculateNetCollectedAmount: calculateNetCollectedAmount,
+    parseAndValidateFinancialPair: parseAndValidateFinancialPair,
+    getProgramCollectedTotal: getProgramCollectedTotal,
+    getAllProgramsCollectedTotals: getAllProgramsCollectedTotals,
+    isUniqueCodeInRetentionWindow: isUniqueCodeInRetentionWindow,
+    sanitizeAndValidateMessageDoa: sanitizeAndValidateMessageDoa,
+    isValidDonationStatusTransition: isValidDonationStatusTransition,
+    isValidPaymentStatusTransition: isValidPaymentStatusTransition,
+    validateFinancialAmounts: validateFinancialAmounts,
+    isConsistentDonationPaymentStatus: isConsistentDonationPaymentStatus,
+    COLUMNS: {
+      TRANSACTIONS: TRANSACTION_COLUMNS,
+      BANK_CONFIG: BANK_CONFIG_COLUMNS,
+      DAILY_SUMMARY: DAILY_SUMMARY_COLUMNS,
+      PROCESSING_LOGS: PROCESSING_LOGS_COLUMNS,
+      SCHOLARSHIP_PROGRAMS: SCHOLARSHIP_PROGRAM_COLUMNS,
+      DONORS: DONOR_COLUMNS,
+      DONATIONS: DONATION_COLUMNS,
+      PAYMENTS: PAYMENT_COLUMNS,
+      AUDIT_LOGS: AUDIT_LOG_COLUMNS
+    }
   };
 })();

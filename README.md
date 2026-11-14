@@ -126,30 +126,33 @@ donation-monitoring-system/
 │   └── assets/                   # Asset Logo & Ikon
 ├── apps-script/                  # Backend Google Apps Script Source Code
 │   ├── Config.gs                 # Konfigurasi Global, Whitelist Bank, Enum Status
-│   ├── SpreadsheetService.gs     # Operasi CRUD Database Sheets & Agregasi
+│   ├── SpreadsheetService.gs     # Operasi CRUD Database Sheets & Agregasi Finansial
 │   ├── BankParsers.gs            # Parser Spesifik 6 Bank (BCA, Mandiri, BNI, BRI, BSI, Bank Jago)
+│   ├── ProgramService.gs         # Katalog Program Beasiswa & Daftar Donatur Terfilter
+│   ├── DonationOrderService.gs   # Inisialisasi Order Donasi & Kode Pembayaran Unik
 │   ├── TransactionService.gs     # Validasi Input, Normalisasi, & Deduplikasi
 │   ├── GmailService.gs           # Pemindaian Inbox Gmail & Manajemen Label
 │   ├── NotificationService.gs    # Template Email Notifikasi Pengurus
 │   ├── WebhookService.gs         # Handler POST Webhook Bank & Autentikasi
-│   └── Code.gs                   # Entry Point doGet, doPost, & Triggers
+│   ├── Code.gs                   # Entry Point doGet, doPost, & Triggers
+│   └── appsscript.json           # Manifest Google Apps Script & OAuth Scopes
 ├── netlify/                      # Konfigurasi Serverless Netlify
 │   └── functions/
 │       ├── api-proxy.js          # Proxy GET Dashboard (Anti-CORS & Secret Masking)
 │       └── webhook-proxy.js      # Proxy POST Webhook Bank
-├── tests/                        # Test Suite Otomatis & Sampel Data
-│   ├── sample_bank_emails/       # Fixture Email Transaksi Asli
-│   │   ├── bca_sample.txt        # Notifikasi Kredit BCA
-│   │   ├── mandiri_sample.txt    # Notifikasi Kredit Mandiri
-│   │   ├── bni_sample.txt        # Notifikasi Kredit BNI
-│   │   ├── bri_sample.txt        # Notifikasi Kredit BRI
-│   │   ├── bsi_sample.txt        # Notifikasi Kredit BSI
-│   │   ├── bca_debit_sample.txt  # Notifikasi Debet (Penyaluran Dana)
-│   │   └── unknown_sample.txt    # Notifikasi Format Tak Dikenal (NEEDS_REVIEW)
+├── tests/                        # Test Suite Otomatis & Sampel Data (8 Runner, 396 Tests)
+│   ├── sample_bank_emails/       # Fixture Email Transaksi (Sintetis & Template)
 │   ├── sample_transactions.json  # Data Riwayat Transaksi Acuan
 │   ├── run_tests.js              # Unit Test Parser & Validasi (35 Test Cases)
 │   ├── test_deduplication.js     # Uji Idempotensi & Anti-Duplikasi (6 Test Cases)
-│   └── test_full_pipeline.js     # Integrasi Pipeline End-to-End (30 Test Cases)
+│   ├── test_full_pipeline.js     # Integrasi Pipeline End-to-End (38 Test Cases)
+│   ├── verify_real_fixtures.js   # Audit Kesiapan Parser Fixture Asli (6 Bank Checks, informatif)
+│   ├── test_donation_ui.js       # Pengujian UI Donasi & Validasi Input (53 Test Cases)
+│   ├── test_milestone_2_1.js     # Extended Schema & Service Layer (118 Test Cases)
+│   ├── test_program_service.js   # Katalog Program & Privasi Donatur (32 Test Cases)
+│   └── test_donation_order_service.js # Order Donasi & Financial Fail-Closed (114 Test Cases)
+├── docs/                         # Dokumentasi Arsitektur, Skema Data & Keamanan
+│   └── product/                  # Data Model, Roadmap, Role Matrix, Security Review
 ├── netlify.toml                  # Konfigurasi Build & Header Keamanan Netlify
 ├── package.json                  # Script Pengujian Otomatis Node.js
 ├── .env.example                  # Template Variabel Lingkungan
@@ -211,6 +214,29 @@ Agregasi harian untuk kecepatan rendering grafik tanpa membebani pembacaan tabel
 #### Tab 4: `Processing Logs`
 Audit trail pemrosesan email tanpa menyimpan data pribadi mentah.
 
+### Struktur Tab Relasional Program & Donasi (Milestone 2.1 Extended Database)
+Dibuat otomatis melalui fungsi `setupExtendedDatabase()`:
+
+#### Tab 5: `ScholarshipPrograms`
+Daftar program beasiswa, target nominal, periode, dan status (`ACTIVE`, `COMPLETED`, `ARCHIVED`).
+Kolom: `id`, `name`, `slug`, `category`, `description`, `target_amount`, `start_date`, `end_date`, `is_active`, `status`, `created_at`, `updated_at`.
+
+#### Tab 6: `Donors`
+Profil donatur terenkapsulasi dengan privasi dan dukungan status anonim.
+Kolom: `id`, `user_id`, `full_name`, `email`, `phone`, `is_alumni`, `alumni_faculty`, `alumni_graduation_year`, `student_id_number`, `is_anonymous`, `claim_status`, `created_at`, `updated_at`.
+
+#### Tab 7: `Donations`
+Catatan transaksi donasi dengan penelusuran status, kode unik, dan nilai aktual diterima serta refund.
+Kolom: `id`, `donation_number`, `idempotency_key`, `donor_id`, `program_id`, `target_amount`, `unique_code`, `total_amount`, `actual_received_amount`, `refunded_amount`, `paid_at`, `refunded_at`, `message_doa`, `is_message_public`, `message_moderation_status`, `is_anonymous`, `status`, `created_at`, `updated_at`.
+
+#### Tab 8: `Payments`
+Lifecycle pembayaran, metode transfer, masa berlaku kode unik, dan status rekonsiliasi.
+Kolom: `id`, `donation_id`, `payment_number`, `idempotency_key`, `method_type`, `channel_code`, `amount`, `paid_amount`, `refunded_amount`, `status`, `external_reference_id`, `payment_instruction_url`, `reconciliation_decision`, `match_confidence_score`, `expires_at`, `grace_period_expires_at`, `paid_at`, `refunded_at`, `created_at`, `updated_at`.
+
+#### Tab 9: `AuditLogs`
+Audit trail akuntabilitas finansial dan pencatatan kompensasi idempotensi.
+Kolom: `log_id`, `timestamp`, `event_type`, `entity_type`, `entity_id`, `actor_type`, `actor_id`, `previous_state`, `new_state`, `reason`, `ip_address`, `user_agent`.
+
 ---
 
 ## 6. Panduan Otorisasi Gmail & Google Workspace
@@ -235,20 +261,24 @@ Agar Google Apps Script dapat memindai email notifikasi transaksi perbankan:
    - `Config.gs`
    - `SpreadsheetService.gs`
    - `BankParsers.gs`
+   - `ProgramService.gs`
+   - `DonationOrderService.gs`
    - `NotificationService.gs`
    - `TransactionService.gs`
    - `GmailService.gs`
    - `WebhookService.gs`
    - `Code.gs`
+   *(Catatan: Buka Project Settings -> centang **Show "appsscript.json" manifest file in editor**, lalu salin isi `apps-script/appsscript.json` untuk konfigurasi zona waktu Asia/Jakarta dan scope OAuth yang dibutuhkan).*
 3. Buka menu **Project Settings** (ikon gerigi di bilah kiri) -> Gulir ke bawah ke bagian **Script Properties**.
 4. Tambahkan properti konfigurasi berikut:
    - `APP_ENV`: `TEST` untuk demonstrasi. Jangan set `PRODUCTION` selama pengujian.
    - `SPREADSHEET_ID_TEST`: ID Spreadsheet TEST yang Anda buat di Langkah 5. Wajib diisi; TEST tidak akan fallback ke spreadsheet produksi.
-   - `MANAGEMENT_EMAILS`: Email penerima notifikasi pengurus (pisahkan dengan koma jika lebih dari satu). Nilai ini **menimpa** default di `Config.gs`. Untuk pengujian saat ini gunakan `kopalyazid@gmail.com`; default kode juga sudah diarahkan ke alamat tersebut agar tidak ada email yang terkirim ke alamat lain sebelum properti diisi.
+   - `MANAGEMENT_EMAILS`: Email penerima notifikasi pengurus (pisahkan dengan koma jika lebih dari satu). **Konfigurasi ini WAJIB diisi di Script Properties** (contoh: `pengurus@domain-organisasi.ac.id`). Default pada kode sengaja dikosongkan (`''`) demi keamanan (*fail-safe*) agar sistem tidak pernah mengirimkan email ke alamat yang belum dikonfirmasi.
    - `WEBHOOK_SECRET_KEY`: String acak panjang. Tidak ada default secret di kode; semua endpoint baca dan webhook akan menolak akses jika properti ini kosong.
 5. Jalankan fungsi inisialisasi:
-   - Di editor kode, pilih fungsi `setupSpreadsheet` pada dropdown fungsi atas, lalu klik tombol **Run**.
-   - Buka Spreadsheet Anda, pastikan keempat tab (`Transactions`, `Bank Configuration`, `Daily Summary`, `Processing Logs`) telah terbuat rapi lengkap dengan pewarnaan header dan format mata uang Rupiah.
+   - Di editor kode, pilih fungsi `setupSpreadsheet` pada dropdown fungsi atas, lalu klik tombol **Run**. Ini akan membuat tab dasar (`Transactions`, `Bank Configuration`, `Daily Summary`, `Processing Logs`).
+   - Selanjutnya, jalankan fungsi `setupExtendedDatabase` untuk membuat 5 tab relasional Milestone 2 (`ScholarshipPrograms`, `Donors`, `Donations`, `Payments`, `AuditLogs`) lengkap dengan validasi skema dan header berwarna.
+   - Buka Spreadsheet Anda, pastikan kesembilan tab telah terbuat rapi lengkap dengan pewarnaan header dan format mata uang Rupiah.
    - Untuk memverifikasi pengiriman notifikasi email tanpa menulis transaksi ke spreadsheet, pilih fungsi `sendTestNotificationEmail` lalu klik **Run**. Periksa inbox penerima pada `MANAGEMENT_EMAILS` dan log eksekusi Apps Script.
 6. Publikasikan sebagai Web App:
    - Klik tombol **Deploy** di pojok kanan atas -> Pilih **New deployment**.
@@ -357,14 +387,18 @@ Pada panel kanan tab Simulator, Anda dapat memilih sampel email atau menempel te
 * Pilih template **Format Tidak Dikenal** -> Sistem menandai status sebagai `NEEDS_REVIEW` secara aman tanpa merekayasa data fiktif!
 
 ### 3. Menjalankan Seluruh Unit Test di Lingkungan Lokal
-Jalankan pengujian Node.js yang memvalidasi 71 kasus uji:
+Jalankan pengujian Node.js yang memvalidasi 396 kasus uji:
 ```powershell
 npm test
 ```
-* Suite 1: Parser Notifikasi 6 Bank (BCA, Mandiri, BNI, BRI, BSI, Bank Jago) & Format Debet/Unknown (35 Test)
-* Suite 2: Anti-Duplikasi & Idempotensi Data (6 Test)
-* Suite 3: Integrasi Alur Data End-to-End Pipeline (30 Test)
-* Suite 4: Audit Kesiapan Parser terhadap Fixture Email Asli (status informatif, tidak menambah hitungan PASS/FAIL)
+* **Runner 1 (`run_tests.js`)**: Parser Notifikasi 6 Bank & Format Debet/Unknown (35 Test)
+* **Runner 2 (`test_deduplication.js`)**: Anti-Duplikasi & Idempotensi Data Transaksi (6 Test)
+* **Runner 3 (`test_full_pipeline.js`)**: Integrasi Pipeline End-to-End & Email Notifikasi (38 Test)
+* **Runner 4 (`verify_real_fixtures.js`)**: Audit Kesiapan Fixture Bank Riil (6 Bank Checks, informatif)
+* **Runner 5 (`test_donation_ui.js`)**: Pengujian UI Donasi & Validasi Formulir Frontend (53 Test)
+* **Runner 6 (`test_milestone_2_1.js`)**: Skema Database Relasional, Status Transition & Locking (118 Test)
+* **Runner 7 (`test_program_service.js`)**: Katalog Publik, Slug Routing, Privasi Anonim & Agregasi SSOT (32 Test)
+* **Runner 8 (`test_donation_order_service.js`)**: Inisialisasi Order Donasi, Idempotency, Compensating Actions, Fail-Closed Financial Validation, & Parity Invariant (114 Test)
 
 ---
 
@@ -408,6 +442,19 @@ Sistem ini dirancang dengan prinsip kehati-hatian finansial (*financial prudence
 6. **Fail Closed**: Tidak ada secret default di source code. Jika secret kosong, endpoint transaksi, dashboard, dan webhook menolak akses.
 7. **Isolasi Environment**: `APP_ENV=TEST` hanya boleh memakai `SPREADSHEET_ID_TEST`; tidak ada fallback ke spreadsheet produksi.
 8. **Mode LIVE**: Jika backend gagal, dashboard menampilkan status koneksi gagal dan tidak menampilkan data demo/localStorage.
+
+### Keterbukaan Batasan Sistem & Status Kesiapan (Honesty Disclosures)
+
+1. **Parser Notifikasi Bank Berstatus EXPERIMENTAL (`real_fixture_count = 0`)**:
+   Seluruh parser untuk 6 bank nasional (BCA, Mandiri, BNI, BRI, BSI, Bank Jago) saat ini berstatus **EXPERIMENTAL**. Pengujian otomatis dilakukan menggunakan fixture email sintetis dan template. Sistem belum pernah diuji menggunakan sampel email mutasi bank asli yang tersanitasi dari transaksi nyata (`real_fixture_count == 0`). Sebelum digunakan di lingkungan produksi penuh, pengurus wajib mengumpulkan fixture nyata yang disanitasi dan memverifikasi ketepatan parser.
+2. **Tidak Ada Payment Gateway Pihak Ketiga Riil**:
+   Sistem tidak terhubung dengan payment gateway otomatis komersial (seperti Midtrans, Xendit, atau Doku). Alur donasi mengandalkan **Transfer Bank Manual** yang dilengkapi kode transfer unik (3 digit) dan verifikasi pencocokan mutasi rekening oleh bendahara atau simulasi webhook.
+3. **Autentikasi Personal & RBAC Belum Production-Ready (Fase 3)**:
+   Akses dashboard saat ini diamankan menggunakan token rahasia bersama (`DASHBOARD_SECRET`) pada layer Netlify Functions proxy. Autentikasi personal berbasis Google Identity Services (GIS), session cookie `HttpOnly`, serta kontrol akses berbasis peran (RBAC: Admin, Auditor, Bendahara, Publik) dirancang pada roadmap Fase 3.
+4. **Metodologi Pengujian Sandbox**:
+   Seluruh 396 pengujian otomatis dijalankan pada lingkungan **Node.js VM mock sandbox** (`mockSpreadsheet`, `mockLockService`, `mockMailApp`). Sistem belum pernah diuji secara live end-to-end langsung pada runtime Google Apps Script dan Google Sheets nyata dalam lingkungan produksi.
+5. **Kebijakan Finansial Fail-Closed & Rekomendasi Migrasi Data Historis**:
+   Sesuai prinsip fail-closed (Milestone 2.4.2), baris data donasi yang memiliki nilai `refunded_amount` kosong (`""`), `null`, atau format tidak valid akan otomatis menghasilkan kontribusi bersih Rp 0 demi mencegah penggelembungan dana terkumpul. Jika Anda menggunakan spreadsheet lama yang memiliki sel kosong pada kolom refund, lakukan pengisian manual nilai `0` pada seluruh baris kosong di kolom `refunded_amount` tab `Donations`.
 
 ---
 

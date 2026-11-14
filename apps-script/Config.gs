@@ -21,12 +21,17 @@ var CONFIG = {
   },
   DEFAULT_ENV: 'TEST',
   
-  // Sheet Tab Names (4 Tabs)
+  // Sheet Tab Names (9 Tabs: 4 Existing + 5 Phase 2)
   SHEETS: {
     TRANSACTIONS: 'Transactions',
     BANK_CONFIG: 'Bank Configuration',
     DAILY_SUMMARY: 'Daily Summary',
-    PROCESSING_LOGS: 'Processing Logs'
+    PROCESSING_LOGS: 'Processing Logs',
+    SCHOLARSHIP_PROGRAMS: 'ScholarshipPrograms',
+    DONORS: 'Donors',
+    DONATIONS: 'Donations',
+    PAYMENTS: 'Payments',
+    AUDIT_LOGS: 'AuditLogs'
   },
 
   // Parser Readiness Metadata (Level Kapabilitas Bank):
@@ -155,6 +160,68 @@ var CONFIG = {
     MANUAL_INPUT: 'MANUAL_INPUT'
   },
 
+  // Donation Status Lifecycle (Phase 2)
+  DONATION_STATUS: {
+    PENDING: 'PENDING',
+    PAID: 'PAID',
+    PARTIAL: 'PARTIAL',
+    EXPIRED: 'EXPIRED',
+    CANCELLED: 'CANCELLED',
+    REFUNDED: 'REFUNDED',
+    IN_DOUBT: 'IN_DOUBT'
+  },
+
+  // Payment Status Lifecycle (Phase 2)
+  PAYMENT_STATUS: {
+    INITIATED: 'INITIATED',
+    PENDING: 'PENDING',
+    SUCCESS: 'SUCCESS',
+    FAILED: 'FAILED',
+    EXPIRED: 'EXPIRED',
+    REFUNDED: 'REFUNDED'
+  },
+
+  // Payment Method Types
+  PAYMENT_METHOD: {
+    MANUAL_BANK_TRANSFER: 'MANUAL_BANK_TRANSFER',
+    PAYMENT_GATEWAY: 'PAYMENT_GATEWAY'
+  },
+
+  // Reconciliation Decision Tiers
+  RECONCILIATION_DECISION: {
+    NONE: 'NONE',
+    AUTO_MATCHED: 'AUTO_MATCHED',
+    AMBIGUOUS: 'AMBIGUOUS',
+    MANUAL_RESOLVED: 'MANUAL_RESOLVED'
+  },
+
+  // Message Doa Moderation & Privacy Control (Ketentuan 4)
+  MESSAGE_MODERATION_STATUS: {
+    APPROVED: 'APPROVED',
+    PENDING_REVIEW: 'PENDING_REVIEW',
+    REJECTED: 'REJECTED'
+  },
+
+  // Audit Log Action Enums (Phase 2)
+  AUDIT_ACTIONS: {
+    CREATE_DONATION: 'CREATE_DONATION',
+    UPDATE_PAYMENT_STATUS: 'UPDATE_PAYMENT_STATUS',
+    VERIFY_TRANSACTION: 'VERIFY_TRANSACTION',
+    CANCEL_DONATION: 'CANCEL_DONATION',
+    CREATE_PROGRAM: 'CREATE_PROGRAM',
+    UPDATE_PROGRAM: 'UPDATE_PROGRAM',
+    REFUND_PAYMENT: 'REFUND_PAYMENT'
+  },
+
+  // Unique Code Rules & Retention Safety (Ketentuan 1)
+  UNIQUE_CODE: {
+    MIN: 1,
+    MAX: 999,
+    RETENTION_DAYS: 30, // Dilarang dipakai ulang minimal 30 hari walaupun PAID
+    EXPIRY_HOURS: 24,   // Batas waktu pembayaran aktif
+    GRACE_HOURS: 24     // Masa tenggang kliring bank & mutasi terlambat (Total 48 jam)
+  },
+
   // Gmail Label Names for Persistent Tracking
   GMAIL_LABELS: {
     PROCESSED: 'Donasi-IKA-UPI/Processed',
@@ -181,8 +248,8 @@ var CONFIG = {
   // Default values if ScriptProperties are not yet set
   DEFAULTS: {
     TIMEZONE: 'Asia/Jakarta',
-    // Penerima notifikasi sementara. Script Property MANAGEMENT_EMAILS menimpa nilai ini.
-    MANAGEMENT_EMAILS: 'kopalyazid@gmail.com',
+    // Tidak ada default email. MANAGEMENT_EMAILS wajib diatur di Script Properties (fail-safe).
+    MANAGEMENT_EMAILS: '',
     // Tidak ada default secret. WEBHOOK_SECRET_KEY wajib diisi di Script Properties.
     WEBHOOK_SECRET_KEY: ''
   }
