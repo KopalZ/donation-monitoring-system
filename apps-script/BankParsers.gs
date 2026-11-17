@@ -64,7 +64,7 @@ var BankParsers = (function() {
   function parseIndonesianDate(dateStr) {
     if (!dateStr) return new Date().toISOString();
     try {
-      var clean = String(dateStr).replace(/\s*WIB/i, '').trim();
+      var clean = String(dateStr).replace(/\s*WIB/i, '').replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
 
       var months = {
         'jan': '01', 'januari': '01',
@@ -129,6 +129,29 @@ var BankParsers = (function() {
   }
 
   /**
+   * Helper: extract a field whose label sits on its own line with the value on
+   * the immediately following line (common in Jago QRIS receipts that render
+   * table rows as label-then-newline-value). Returns the trimmed value, or null
+   * when the following line is blank or is itself another known label (prevents
+   * mis-grabbing the next field in table-structure texts).
+   */
+  function extractLabelAboveValueField(body, label, knownLabels) {
+    var lines = String(body).split(/\r?\n/);
+    var labelRe = new RegExp('^\\s*' + label + '\\s*[:]?\\s*$', 'i');
+    for (var i = 0; i < lines.length; i++) {
+      if (labelRe.test(lines[i])) {
+        var next = String(lines[i + 1] || '').trim();
+        if (!next) return null;
+        for (var k = 0; k < knownLabels.length; k++) {
+          if (new RegExp('^' + knownLabels[k] + '\\b', 'i').test(next)) return null;
+        }
+        return next;
+      }
+    }
+    return null;
+  }
+
+  /**
    * Helper: Detect transaction type (CREDIT/DEBIT) with explicit type-line priority.
    * Returns null when the email is ambiguous; callers MUST NOT default to CREDIT.
    */
@@ -153,7 +176,7 @@ var BankParsers = (function() {
     // QRIS/bayar DEBIT fallback below.
     var creditSignal = /(\buang\s+masuk\b|\bdana\s+masuk\b|\btransfer\s+masuk\b|\bkamu\s+menerima\s+uang\b|\bmenerima\s+uang\b|\binflow\b|\bpembayaran\s+(?:diterima|masuk)\b|\bbayar\s+masuk\b|\bmenerima\s+pembayaran\b)/i.test(text) ||
       /(\buang\s+masuk\b|\bkamu\s+menerima\s+uang\b|\btransfer\s+masuk\b)/i.test(subj);
-    var debitSignal = /(\buang\s+keluar\b|\bdana\s+keluar\b|\btransfer\s+keluar\b|\bkamu\s+mengirim\s+uang\b|\bmengirim\s+uang\b|\boutflow\b)/i.test(text) ||
+    var debitSignal = /(\buang\s+keluar\b|\bdana\s+keluar\b|\btransfer\s+keluar\b|\bkamu\s+mengirim\s+uang\b|\bmengirim(?:kan)?\s+uang\b|\boutflow\b)/i.test(text) ||
       /(\buang\s+keluar\b|\btransfer\s+keluar\b|\btransfer\s+berhasil\b)/i.test(subj);
 
     if (creditSignal && !debitSignal) return CONFIG.TRANSACTION_TYPE.CREDIT;
@@ -216,10 +239,15 @@ var BankParsers = (function() {
       };
     }
 
-    // Nominal
+    // Known structural labels in Jago label-above-value receipts
+    var JAGO_LABELS = ['Ringkasan transaksi', 'Dari', 'Ke', 'Jumlah', 'Tanggal Transaksi',
+      'Status Transaksi', 'Nama Acquirer', 'Lokasi Merchant', 'ID Terminal', 'PAN Nasabah', 'Jumlah Tip'];
+
+    // Nominal (same-line label first, then label-above-value layout)
     var amtMatch = body.match(/(?:Nominal|Jumlah\s*Uang|Jumlah\s*Transfer|Jumlah)\s*[:]\s*([^\r\n]+)/i);
     if (!amtMatch) {
-      amtMatch = body.match(/(?:sebesar|sejumlah)\s*(Rp\.?\s*[\d\.,]+|IDR\s*[\d\.,]+)/i);
+      var amtNext = extractLabelAboveValueField(body, 'Jumlah', JAGO_LABELS);
+      amtMatch = amtNext ? [null, amtNext] : body.match(/(?:sebesar|sejumlah)\s*(Rp\.?\s*[\d\.,]+|IDR\s*[\d\.,]+)/i);
     }
     var amount = amtMatch ? parseIndonesianAmount(amtMatch[1]) : 0;
 
@@ -228,17 +256,26 @@ var BankParsers = (function() {
     var rawPocket = pocketMatch ? pocketMatch[1].trim() : 'Kantong Utama';
     var maskedPocket = maskAccountNumber('JAGO', rawPocket);
 
-    // Date
+    // Date (same-line label first, then label-above-value layout)
     var dateMatch = body.match(/(?:Waktu\s*Transaksi|Tanggal\s*(?:&|dan)?\s*Waktu|Tanggal|Waktu)\s*[:]\s*([^\r\n]+)/i);
+    if (!dateMatch) {
+      var dateNext = extractLabelAboveValueField(body, 'Tanggal Transaksi', JAGO_LABELS) ||
+        extractLabelAboveValueField(body, 'Tanggal', JAGO_LABELS);
+      dateMatch = dateNext ? [null, dateNext] : null;
+    }
     var txDate = dateMatch ? parseIndonesianDate(dateMatch[1]) : new Date().toISOString();
+
+    // Recipient / merchant name ("Ke") in label-above-value layout
+    var keNext = extractLabelAboveValueField(body, 'Ke', JAGO_LABELS);
 
     // Notes / Description (masked before storage)
     // Milestone 3.5.4-C: real-style Jago emails name the merchant explicitly.
     var descMatch = body.match(/(?:Catatan|Pesan|Keterangan|Berita|Merchant)\s*[:]\s*([^\r\n]+)/i);
-    var description = maskSensitiveText(descMatch ? descMatch[1].trim() : 'Transaksi Bank Jago', 200);
-    // A DEBIT that explicitly names a merchant is a purchase, not a transfer out.
+    var description = maskSensitiveText(descMatch ? descMatch[1].trim() : (keNext || 'Transaksi Bank Jago'), 200);
+    // A DEBIT with QRIS merchant metadata (acquirer/terminal/merchant location)
+    // or an explicit merchant label is a purchase, not a transfer out.
     var isMerchantPurchase = txType === CONFIG.TRANSACTION_TYPE.DEBIT &&
-      /merchant\s*[:]/i.test(body) &&
+      /(merchant\s*:|lokasi\s+merchant|nama\s+acquirer|id\s+terminal|qr\s?is)/i.test(body) &&
       !/donasi|donatur|infaq|infak|zakat|wakaf|sedekah|sumbangan|amal|beasiswa/i.test(description + ' ' + subject);
     var category = isMerchantPurchase
       ? CONFIG.TRANSACTION_CATEGORY.PURCHASE
@@ -687,8 +724,9 @@ var BankParsers = (function() {
     var sub = (subject || '').toLowerCase();
     var b = (body || '').toLowerCase();
 
-    // 1. Bank Jago detection (sender hint OR body/subject indicators)
-    if (s.indexOf('jago') !== -1 || sub.indexOf('jago') !== -1 || b.indexOf('bank jago') !== -1 || b.indexOf('kantong') !== -1) {
+    // 1. Bank Jago detection (sender hint OR body/subject indicators; "jago" brand
+    //    mention covers real QRIS receipts that only say "bertansaksi dengan Jago")
+    if (s.indexOf('jago') !== -1 || sub.indexOf('jago') !== -1 || b.indexOf('bank jago') !== -1 || b.indexOf('kantong') !== -1 || b.indexOf('jago') !== -1) {
       return parseJagoEmail(body, subject, sender);
     }
 

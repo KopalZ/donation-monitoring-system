@@ -1,0 +1,24 @@
+Halo Nama,
+Terima kasih sudah bertransaksi dengan Jago! Kamu baru saja mengirimkan uang, berikut rinciannya:
+Ringkasan transaksi
+Dari
+
+Ke
+
+Jumlah
+Rp 8.500
+Tanggal Transaksi
+17 November 2026, 18:26 WIB
+Status Transaksi
+Berhasil
+Nama Acquirer
+BRI
+Lokasi Merchant
+GARUT
+ID Terminal
+A01
+PAN Nasabah
+
+Jumlah Tip
+Rp 0
+Dana telah terkirim. Jika ada keterlambatan penerimaan pembayaran pada sisi penerima, silakan klik untuk bantuan.

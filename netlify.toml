@@ -3,6 +3,34 @@
   functions = "netlify/functions"
 
 [[redirects]]
+  from = "/api/auth/config"
+  to = "/.netlify/functions/auth-gateway"
+  status = 200
+  [redirects.headers]
+    X-Auth-Route = "config"
+
+[[redirects]]
+  from = "/api/auth/google"
+  to = "/.netlify/functions/auth-gateway"
+  status = 200
+  [redirects.headers]
+    X-Auth-Route = "google"
+
+[[redirects]]
+  from = "/api/auth/me"
+  to = "/.netlify/functions/auth-gateway"
+  status = 200
+  [redirects.headers]
+    X-Auth-Route = "me"
+
+[[redirects]]
+  from = "/api/auth/logout"
+  to = "/.netlify/functions/auth-gateway"
+  status = 200
+  [redirects.headers]
+    X-Auth-Route = "logout"
+
+[[redirects]]
   from = "/api/ping"
   to = "/.netlify/functions/api-proxy"
   status = 200
@@ -15,6 +43,27 @@
   status = 200
   [redirects.headers]
     X-Action = "public_stats"
+
+[[redirects]]
+  from = "/api/v2/summary"
+  to = "/.netlify/functions/api-proxy"
+  status = 200
+  [redirects.headers]
+    X-Action = "v2_summary"
+
+[[redirects]]
+  from = "/api/v2/transactions"
+  to = "/.netlify/functions/api-proxy"
+  status = 200
+  [redirects.headers]
+    X-Action = "v2_transactions"
+
+[[redirects]]
+  from = "/api/v2/verify"
+  to = "/.netlify/functions/api-proxy"
+  status = 200
+  [redirects.headers]
+    X-Action = "v2_verify"
 
 [[redirects]]
   from = "/api/summary"
@@ -40,6 +89,21 @@
 [[redirects]]
   from = "/webhook/bank"
   to = "/.netlify/functions/webhook-proxy"
+  status = 200
+
+[[redirects]]
+  from = "/webhook/midtrans"
+  to = "/.netlify/functions/midtrans-webhook"
+  status = 200
+
+[[redirects]]
+  from = "/api/donations/order"
+  to = "/.netlify/functions/midtrans-snap"
+  status = 200
+
+[[redirects]]
+  from = "/api/donations/status"
+  to = "/.netlify/functions/midtrans-snap"
   status = 200
 
 [[headers]]
