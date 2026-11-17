@@ -141,20 +141,41 @@ function mapMidtransStatus(transactionStatus, fraudStatus) {
  * Both buffers are padded to the same length before comparison.
  */
 function validateMidtransSignature(orderId, statusCode, grossAmount, serverKey, receivedSignature) {
-  if (!orderId || !statusCode || !grossAmount || !serverKey) {
+  if (!orderId || !statusCode || !serverKey) {
+    return false;
+  }
+  if (grossAmount === undefined || grossAmount === null || grossAmount === '') {
     return false;
   }
   if (!receivedSignature || typeof receivedSignature !== 'string') {
     return false;
   }
 
-  const raw = String(orderId) + String(statusCode) + String(grossAmount) + String(serverKey);
+  // Midtrans always signs gross_amount exactly as the 2-decimal string it sent
+  // (e.g. "10724.00"). If an intermediary re-serialized it as a JSON number
+  // (10724), restore the canonical 2-decimal form so the hash input matches
+  // what Midtrans signed. Do NOT reformat when the payload is already a
+  // string — the exact bytes Midtrans sent must be hashed.
+  const grossStr = typeof grossAmount === 'number'
+    ? grossAmount.toFixed(2)
+    : String(grossAmount);
+
+  // The server key arrives via environment configuration; pasted values often
+  // carry a trailing newline/CRLF or stray space. Midtrans never signs with
+  // whitespace, so trim it before hashing (env hygiene, not payload mutation).
+  const cleanKey = String(serverKey).trim();
+
+  const raw = String(orderId) + String(statusCode) + grossStr + cleanKey;
   const computed = crypto.createHash('sha512').update(raw, 'utf8').digest('hex');
+
+  // Hex comparison is case-insensitive; trim transport whitespace from the
+  // received signature too.
+  const received = String(receivedSignature).trim().toLowerCase();
 
   try {
     // timingSafeEqual requires equal-length buffers
     const a = Buffer.from(computed, 'hex');
-    const b = Buffer.from(receivedSignature.toLowerCase(), 'hex');
+    const b = Buffer.from(received, 'hex');
     if (a.length !== b.length) {
       return false;
     }
@@ -314,13 +335,17 @@ exports.createHandler = function (injectedDeps = {}) {
     }
 
     // ── Config resolution ────────────────────────────────────────────────────
-    const serverKey =
-      injectedDeps.serverKey !== undefined
-        ? injectedDeps.serverKey
-        : (process.env.MIDTRANS_SERVER_KEY || '');
+    // Trim pasted environment values (newlines/CRLF/stray spaces from the
+    // Netlify UI or .env files are a common cause of valid signatures being
+    // rejected with 401).
+    const serverKey = String(
+  injectedDeps.serverKey !== undefined
+    ? injectedDeps.serverKey
+    : (process.env.MIDTRANS_WEBHOOK_KEY || process.env.MIDTRANS_SERVER_KEY || '')
+  ).trim();
 
-    const appsScriptUrl = injectedDeps.appsScriptUrl || process.env.APPS_SCRIPT_URL || '';
-    const gatewaySecret = injectedDeps.gatewaySecret || process.env.WEBHOOK_SECRET_KEY || '';
+    const appsScriptUrl = String(injectedDeps.appsScriptUrl || process.env.APPS_SCRIPT_URL || '').trim();
+    const gatewaySecret = String(injectedDeps.gatewaySecret || process.env.WEBHOOK_SECRET_KEY || '').trim();
 
     if (!serverKey) {
       return {
