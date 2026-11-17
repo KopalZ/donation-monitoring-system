@@ -1,501 +1,367 @@
 /**
- * Netlify Serverless Function: midtrans-webhook.js
- * Receives and validates Midtrans payment notification webhooks.
+ * ============================================================================
+ * DONATION MONITORING & TRANSPARENCY SYSTEM
+ * Pengelola Beasiswa Ikatan Alumni UPI (IKA UPI)
  *
- * Midtrans sends a POST request with JSON body containing:
- *   order_id, status_code, gross_amount, payment_type,
- *   transaction_status, fraud_status, signature_key, transaction_id, ...
- *
- * Authentication: SHA-512 signature (NOT X-Webhook-Secret)
- *   signature = SHA512(order_id + status_code + gross_amount + ServerKey)
- *
- * This handler is ISOLATED from the bank-email webhook pipeline.
- * It uses a separate route (/webhook/midtrans) and separate secrets.
- *
- * Sandbox only — no real Midtrans credentials are used here.
+ * MidtransService.gs - Midtrans Payment Gateway Confirmation Handler
+ * Milestone 3.5.5-B (Fixed 1-based column lookup & currency normalization)
+ * ============================================================================
  */
 
-'use strict';
+var MidtransService = (function () {
 
-const crypto = require('crypto');
-const { getCorsHeaders } = require('./lib/security');
+  var TERMINAL_PAYMENT_STATUSES = ['SUCCESS', 'REFUNDED'];
+  var TERMINAL_DONATION_STATUSES = ['PAID', 'REFUNDED'];
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Midtrans → System Status Mapping
-// ─────────────────────────────────────────────────────────────────────────────
+  function isTerminalPaymentStatus(status) {
+    return TERMINAL_PAYMENT_STATUSES.indexOf(String(status || '').toUpperCase()) !== -1;
+  }
 
-/**
- * Maps Midtrans transaction_status + fraud_status to system payment/donation
- * status enums.
- *
- * Returns:
- *   {
- *     paymentStatus:  'SUCCESS' | 'PENDING' | 'FAILED' | 'EXPIRED',
- *     donationStatus: 'PAID'    | 'PENDING' | 'CANCELLED' | 'EXPIRED' | 'IN_DOUBT',
- *     action:         'CONFIRM' | 'PENDING' | 'CANCEL' | 'SKIP',
- *     reason:         string
- *   }
- *
- * "SKIP" means the event is informational only and requires no DB mutation
- * (e.g. a pending notification that arrives after payment is already settled).
- */
-function mapMidtransStatus(transactionStatus, fraudStatus) {
-  const ts = String(transactionStatus || '').toLowerCase().trim();
-  const fs = String(fraudStatus || '').toLowerCase().trim();
+  function isTerminalDonationStatus(status) {
+    return TERMINAL_DONATION_STATUSES.indexOf(String(status || '').toUpperCase()) !== -1;
+  }
 
-  switch (ts) {
-    case 'settlement':
+  function normalizeGrossAmount(raw) {
+    if (raw === undefined || raw === null) return NaN;
+    if (typeof raw === 'number') return Math.round(raw);
+    var str = String(raw).replace(/^(Rp\.?|IDR)\s*/i, '').trim();
+    if (/^\d{1,3}(\.\d{3})+$/.test(str)) {
+      str = str.replace(/\./g, '');
+    } else {
+      str = str.replace(/,/g, '');
+    }
+    var n = parseFloat(str);
+    return isNaN(n) ? NaN : Math.round(n);
+  }
+
+  function lookupPaymentByOrderId(orderId, env) {
+    if (!orderId) return null;
+    // Column 3 (1-based) in PAYMENT_COLUMNS is payment_number ("INV-...")
+    var record = SpreadsheetService.findRecordByIndex(CONFIG.SHEETS.PAYMENTS, 3, orderId, env);
+    if (!record) {
+      record = SpreadsheetService.findRecordById(CONFIG.SHEETS.PAYMENTS, orderId, env);
+    }
+    if (!record && orderId.indexOf('-') !== -1) {
+      record = SpreadsheetService.findRecordByIndex(CONFIG.SHEETS.PAYMENTS, 3, orderId.replace(/-/g, '/'), env);
+    }
+    if (!record && orderId.indexOf('/') !== -1) {
+      record = SpreadsheetService.findRecordByIndex(CONFIG.SHEETS.PAYMENTS, 3, orderId.replace(/\//g, '-'), env);
+    }
+    return record;
+  }
+
+  function confirmPayment(payload, env) {
+    if (!payload || typeof payload !== 'object') {
+      return { success: false, error: 'INVALID_PAYLOAD', message: 'Payload tidak valid.' };
+    }
+
+    var orderId = String(payload.order_id || '').trim();
+    var midtransTxId = String(payload.midtrans_transaction_id || '').trim();
+    var mappedAction = String(payload.mapped_action || '').trim().toUpperCase();
+    var mappedPaymentStatus = String(payload.mapped_payment_status || '').trim().toUpperCase();
+    var mappedDonationStatus = String(payload.mapped_donation_status || '').trim().toUpperCase();
+    var grossAmountNorm = normalizeGrossAmount(payload.gross_amount);
+
+    if (!orderId) {
+      return { success: false, error: 'MISSING_ORDER_ID', message: 'order_id wajib diisi.' };
+    }
+    if (!midtransTxId) {
+      return { success: false, error: 'MISSING_MIDTRANS_TX_ID', message: 'midtrans_transaction_id wajib diisi.' };
+    }
+    if (isNaN(grossAmountNorm) || grossAmountNorm <= 0) {
+      return { success: false, error: 'INVALID_GROSS_AMOUNT', message: 'gross_amount tidak valid.' };
+    }
+    if (['CONFIRM', 'PENDING', 'CANCEL'].indexOf(mappedAction) === -1) {
+      return { success: false, error: 'INVALID_ACTION', message: 'mapped_action tidak dikenal: ' + mappedAction };
+    }
+
+    // Lookup Payment record by payment_number (1-based column 3)
+    var paymentRecord = lookupPaymentByOrderId(orderId, env);
+    if (!paymentRecord) {
       return {
-        paymentStatus: 'SUCCESS',
-        donationStatus: 'PAID',
-        action: 'CONFIRM',
-        reason: 'Midtrans settlement — payment confirmed'
+        success: false,
+        error: 'ORDER_NOT_FOUND',
+        message: 'Pesanan dengan order_id "' + orderId + '" tidak ditemukan di sistem.'
       };
+    }
 
-    case 'capture':
-      if (fs === 'challenge') {
+    // Amount validation (handles both numeric cells and formatted currency strings)
+    var expectedAmount = normalizeGrossAmount(paymentRecord.amount);
+    if (isNaN(expectedAmount) || grossAmountNorm !== expectedAmount) {
+      Logger.log('MidtransService: Amount mismatch for ' + orderId +
+        '. Expected ' + expectedAmount + ', got ' + grossAmountNorm);
+      return {
+        success: false,
+        error: 'AMOUNT_MISMATCH',
+        message: 'Nominal pembayaran tidak sesuai. Expected: ' + expectedAmount +
+          ', Received: ' + grossAmountNorm
+      };
+    }
+
+    // Idempotency check: only treat as duplicate if both transaction_id AND status match (or already terminal)
+    var existingRef = String(paymentRecord.external_reference_id || '').trim();
+    var currentStatusUpper = String(paymentRecord.status || '').trim().toUpperCase();
+    if (existingRef && existingRef === midtransTxId && (currentStatusUpper === mappedPaymentStatus || isTerminalPaymentStatus(currentStatusUpper))) {
+      Logger.log('MidtransService: Duplicate notification for Midtrans tx ' + midtransTxId + ' with same status ' + currentStatusUpper);
+      return {
+        success: true,
+        duplicate: true,
+        message: 'Notifikasi duplikat — transaksi Midtrans ' + midtransTxId + ' dengan status ' + currentStatusUpper + ' sudah diproses sebelumnya.',
+        order_id: orderId
+      };
+    }
+
+    // Terminal status downgrade protection
+    var currentPaymentStatus = String(paymentRecord.status || '').trim().toUpperCase();
+    if (isTerminalPaymentStatus(currentPaymentStatus)) {
+      Logger.log('MidtransService: Ignoring notification for terminal payment ' + orderId);
+      return {
+        success: true,
+        skipped: true,
+        message: 'Status pembayaran sudah terminal (' + currentPaymentStatus + '). Notifikasi diabaikan.',
+        order_id: orderId
+      };
+    }
+
+    var donationId = String(paymentRecord.donation_id || '').trim();
+    if (!donationId) {
+      return {
+        success: false,
+        error: 'MISSING_DONATION_ID',
+        message: 'Payment record untuk order_id "' + orderId + '" tidak memiliki donation_id.'
+      };
+    }
+
+    var donationRecord = SpreadsheetService.findRecordById(CONFIG.SHEETS.DONATIONS, donationId, env);
+    if (!donationRecord) {
+      return {
+        success: false,
+        error: 'DONATION_NOT_FOUND',
+        message: 'Donasi dengan id "' + donationId + '" tidak ditemukan.'
+      };
+    }
+
+    var currentDonationStatus = String(donationRecord.status || '').trim().toUpperCase();
+    if (isTerminalDonationStatus(currentDonationStatus)) {
+      Logger.log('MidtransService: Donation ' + donationId + ' already terminal.');
+      return {
+        success: true,
+        skipped: true,
+        message: 'Status donasi sudah terminal (' + currentDonationStatus + '). Notifikasi diabaikan.',
+        order_id: orderId
+      };
+    }
+
+    // Acquire script lock for atomic update
+    var lock = null;
+    try {
+      if (typeof LockService !== 'undefined' && LockService.getScriptLock) {
+        lock = LockService.getScriptLock();
+        var hasLock = lock.tryLock(15000);
+        if (!hasLock) {
+          return {
+            success: false,
+            error: 'LOCK_TIMEOUT',
+            message: 'Sistem sedang memproses transaksi lain. Coba kembali beberapa saat.'
+          };
+        }
+      }
+    } catch (lockErr) {
+      Logger.log('MidtransService: LockService error: ' + lockErr.message);
+      return {
+        success: false,
+        error: 'LOCK_SERVICE_ERROR',
+        message: 'Gagal mengamankan lock: ' + lockErr.message
+      };
+    }
+
+    try {
+      var nowIso = new Date().toISOString();
+      var isPaid = (mappedAction === 'CONFIRM');
+
+      // Update Payment record
+      var paymentUpdate = {
+        status: mappedPaymentStatus,
+        external_reference_id: midtransTxId,
+        updated_at: nowIso
+      };
+      if (isPaid) {
+        paymentUpdate.paid_amount = grossAmountNorm;
+        paymentUpdate.paid_at = payload.transaction_time || nowIso;
+      }
+
+      var paymentUpdateResult = SpreadsheetService.updateRecordById(
+        CONFIG.SHEETS.PAYMENTS, paymentRecord.id, paymentUpdate, env
+      );
+
+      if (!paymentUpdateResult || !paymentUpdateResult.success) {
+        Logger.log('MidtransService: Failed to update Payment record for ' + orderId);
         return {
-          paymentStatus: 'PENDING',
-          donationStatus: 'IN_DOUBT',
-          action: 'PENDING',
-          reason: 'Midtrans capture with fraud_status=challenge — manual review required'
+          success: false,
+          error: 'PAYMENT_UPDATE_FAILED',
+          message: 'Gagal memperbarui status pembayaran di database.'
         };
       }
-      // accept or empty → confirmed
+
+      // Update Donation record
+      var donationUpdate = {
+        status: mappedDonationStatus,
+        updated_at: nowIso
+      };
+      if (isPaid) {
+        donationUpdate.actual_received_amount = grossAmountNorm;
+        donationUpdate.paid_at = payload.transaction_time || nowIso;
+      }
+
+      SpreadsheetService.updateRecordById(
+        CONFIG.SHEETS.DONATIONS, donationId, donationUpdate, env
+      );
+
+      // Record into Transactions tab when payment is confirmed (SUCCESS)
+      if (isPaid) {
+        try {
+          if (!SpreadsheetService.transactionExists(midtransTxId, env)) {
+            var normBank = 'OTHER';
+            if (payload.bank) {
+              normBank = (typeof TransactionService !== 'undefined' && TransactionService.normalizeBankName)
+                ? TransactionService.normalizeBankName(payload.bank)
+                : String(payload.bank).toUpperCase();
+            } else if (payload.payment_type) {
+              normBank = String(payload.payment_type).toUpperCase();
+            }
+
+            var safeDesc = (typeof maskSensitiveText === 'function')
+              ? maskSensitiveText('Donasi Beasiswa IKA UPI - ' + orderId, 200)
+              : ('Donasi Beasiswa IKA UPI - ' + orderId);
+
+            var txRecord = {
+              transaction_id: midtransTxId,
+              bank: normBank,
+              transaction_date: payload.transaction_time || nowIso,
+              received_at: nowIso,
+              transaction_type: CONFIG.TRANSACTION_TYPE.CREDIT,
+              transaction_category: CONFIG.TRANSACTION_CATEGORY.DONATION,
+              amount: grossAmountNorm,
+              description: safeDesc,
+              account_alias: 'MIDTRANS-GATEWAY',
+              source: CONFIG.TRANSACTION_SOURCE.MIDTRANS_WEBHOOK,
+              verification_status: CONFIG.VERIFICATION_STATUS.VERIFIED,
+              processing_status: CONFIG.PROCESSING_STATUS.PROCESSED,
+              source_message_id: orderId
+            };
+            SpreadsheetService.saveTransaction(txRecord, env);
+
+            try {
+              if (typeof NotificationService !== 'undefined' && NotificationService.notifyIncomingDonation) {
+                NotificationService.notifyIncomingDonation(txRecord, env);
+              }
+            } catch (notifyErr) {
+              Logger.log('MidtransService: notifyIncomingDonation error: ' + notifyErr.message);
+            }
+            try {
+              if (typeof NotificationService !== 'undefined' && NotificationService.notifyTestTransactionSummary) {
+                NotificationService.notifyTestTransactionSummary(txRecord, env);
+              }
+            } catch (testNotifyErr) {
+              Logger.log('MidtransService: notifyTestTransactionSummary error: ' + testNotifyErr.message);
+            }
+          }
+        } catch (txErr) {
+          Logger.log('MidtransService: Error recording to Transactions sheet: ' + txErr.message);
+        }
+      }
+
+      // Audit log (non-blocking)
+      try {
+        SpreadsheetService.logAudit({
+          action: CONFIG.AUDIT_ACTIONS.UPDATE_PAYMENT_STATUS,
+          actor_user_id: 'MIDTRANS_GATEWAY',
+          entity_type: 'payments',
+          entity_id: paymentRecord.id,
+          reason: 'Midtrans notification: ' + (payload.mapped_reason || payload.transaction_status),
+          before_state: {
+            payment_status: currentPaymentStatus,
+            donation_status: currentDonationStatus
+          },
+          after_state: {
+            payment_status: mappedPaymentStatus,
+            donation_status: mappedDonationStatus,
+            midtrans_transaction_id: midtransTxId
+          },
+          status: 'SUCCESS'
+        }, { isCritical: false }, env);
+      } catch (auditErr) {
+        Logger.log('MidtransService: Non-critical audit log error: ' + auditErr.message);
+      }
+
+      Logger.log('MidtransService: Payment confirmed for order ' + orderId +
+        ' -> payment=' + mappedPaymentStatus + ', donation=' + mappedDonationStatus);
+
       return {
-        paymentStatus: 'SUCCESS',
-        donationStatus: 'PAID',
-        action: 'CONFIRM',
-        reason: 'Midtrans capture accepted'
+        success: true,
+        duplicate: false,
+        order_id: orderId,
+        payment_id: paymentRecord.id,
+        donation_id: donationId,
+        payment_status: mappedPaymentStatus,
+        donation_status: mappedDonationStatus,
+        midtrans_transaction_id: midtransTxId,
+        message: 'Status pembayaran berhasil diperbarui.'
       };
 
-    case 'pending':
-      return {
-        paymentStatus: 'PENDING',
-        donationStatus: 'PENDING',
-        action: 'PENDING',
-        reason: 'Midtrans pending — awaiting payment from customer'
-      };
-
-    case 'deny':
-      return {
-        paymentStatus: 'FAILED',
-        donationStatus: 'CANCELLED',
-        action: 'CANCEL',
-        reason: 'Midtrans deny — payment denied by bank/issuer'
-      };
-
-    case 'expire':
-      return {
-        paymentStatus: 'EXPIRED',
-        donationStatus: 'EXPIRED',
-        action: 'CANCEL',
-        reason: 'Midtrans expire — payment window expired'
-      };
-
-    case 'cancel':
-      return {
-        paymentStatus: 'FAILED',
-        donationStatus: 'CANCELLED',
-        action: 'CANCEL',
-        reason: 'Midtrans cancel — payment cancelled'
-      };
-
-    case 'failure':
-      return {
-        paymentStatus: 'FAILED',
-        donationStatus: 'CANCELLED',
-        action: 'CANCEL',
-        reason: 'Midtrans failure — general payment failure'
-      };
-
-    case 'refund':
-    case 'partial_refund':
-      return {
-        paymentStatus: 'REFUNDED',
-        donationStatus: 'REFUNDED',
-        action: 'CANCEL',
-        reason: 'Midtrans refund — payment refunded'
-      };
-
-    default:
-      return {
-        paymentStatus: 'FAILED',
-        donationStatus: 'CANCELLED',
-        action: 'SKIP',
-        reason: `Midtrans unknown status: "${transactionStatus}" — skipped`
-      };
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Signature Validation
-// ─────────────────────────────────────────────────────────────────────────────
-
-/**
- * Validates Midtrans notification signature.
- *
- * Formula: SHA512(order_id + status_code + gross_amount + serverKey)
- *
- * Uses crypto.timingSafeEqual to prevent timing-based oracle attacks.
- * Both buffers are padded to the same length before comparison.
- */
-function validateMidtransSignature(orderId, statusCode, grossAmount, serverKey, receivedSignature) {
-  if (!orderId || !statusCode || !serverKey) {
-    return false;
-  }
-  if (grossAmount === undefined || grossAmount === null || grossAmount === '') {
-    return false;
-  }
-  if (!receivedSignature || typeof receivedSignature !== 'string') {
-    return false;
-  }
-
-  // Midtrans always signs gross_amount exactly as the 2-decimal string it sent
-  // (e.g. "10724.00"). If an intermediary re-serialized it as a JSON number
-  // (10724), restore the canonical 2-decimal form so the hash input matches
-  // what Midtrans signed. Do NOT reformat when the payload is already a
-  // string — the exact bytes Midtrans sent must be hashed.
-  const grossStr = typeof grossAmount === 'number'
-    ? grossAmount.toFixed(2)
-    : String(grossAmount);
-
-  // The server key arrives via environment configuration; pasted values often
-  // carry a trailing newline/CRLF or stray space. Midtrans never signs with
-  // whitespace, so trim it before hashing (env hygiene, not payload mutation).
-  const cleanKey = String(serverKey).trim();
-
-  const raw = String(orderId) + String(statusCode) + grossStr + cleanKey;
-  const computed = crypto.createHash('sha512').update(raw, 'utf8').digest('hex');
-
-  // Hex comparison is case-insensitive; trim transport whitespace from the
-  // received signature too.
-  const received = String(receivedSignature).trim().toLowerCase();
-
-  try {
-    // timingSafeEqual requires equal-length buffers
-    const a = Buffer.from(computed, 'hex');
-    const b = Buffer.from(received, 'hex');
-    if (a.length !== b.length) {
-      return false;
-    }
-    return crypto.timingSafeEqual(a, b);
-  } catch (e) {
-    return false;
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Payload Validation
-// ─────────────────────────────────────────────────────────────────────────────
-
-/**
- * Validates required Midtrans notification fields.
- * Returns { valid: bool, errors: string[] }
- */
-function validateMidtransPayload(body) {
-  const errors = [];
-
-  const requiredFields = [
-    'order_id',
-    'status_code',
-    'gross_amount',
-    'transaction_status',
-    'transaction_id',
-    'signature_key'
-  ];
-
-  for (const field of requiredFields) {
-    if (!body[field] && body[field] !== 0) {
-      errors.push(`Missing required field: ${field}`);
+    } finally {
+      if (lock) {
+        try { lock.releaseLock(); } catch (e) {}
+      }
     }
   }
 
-  if (body.gross_amount !== undefined) {
-    const amount = parseFloat(String(body.gross_amount).replace(/,/g, ''));
-    if (isNaN(amount) || amount <= 0) {
-      errors.push('gross_amount must be a positive numeric value');
+  function checkPaymentStatus(orderId, env) {
+    if (!orderId) {
+      return { success: false, error: 'MISSING_ORDER_ID', message: 'order_id wajib diisi.' };
     }
-  }
-
-  if (body.order_id && typeof body.order_id !== 'string') {
-    errors.push('order_id must be a string');
-  }
-
-  return { valid: errors.length === 0, errors };
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Forward to Apps Script Backend
-// ─────────────────────────────────────────────────────────────────────────────
-
-/**
- * Forwards the validated, mapped Midtrans notification to Apps Script
- * via the internal gateway (gateway_secret in POST body, never in URL).
- */
-async function forwardToAppsScript(appsScriptUrl, gatewaySecret, fetchFn, payload) {
-  const targetUrl = new URL(appsScriptUrl);
-  targetUrl.searchParams.set('action', 'confirm_midtrans_payment');
-
-  const body = {
-    action: 'confirm_midtrans_payment',
-    gateway_secret: gatewaySecret,
-    ...payload
-  };
-
-  const response = await fetchFn(targetUrl.toString(), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
-  });
-
-  const text = await response.text();
-  let parsed;
-  try {
-    parsed = JSON.parse(text);
-  } catch (e) {
-    parsed = { raw: text };
-  }
-
-  const appStatus = parsed.statusCode || (parsed.success === false ? 400 : (response.status || 200));
-  return { httpStatus: appStatus, body: parsed };
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Handler Factory (dependency-injected for testing)
-// ─────────────────────────────────────────────────────────────────────────────
-
-exports.createHandler = function (injectedDeps = {}) {
-  const fetchFn = injectedDeps.fetchFn !== undefined ? injectedDeps.fetchFn : (typeof fetch !== 'undefined' ? fetch : null);
-
-  return async function (event, context) {
-    const corsHeaders = getCorsHeaders(event);
-
-    // ── OPTIONS preflight ────────────────────────────────────────────────────
-    if (event.httpMethod === 'OPTIONS') {
-      return { statusCode: 200, headers: corsHeaders, body: '' };
+    var paymentRecord = lookupPaymentByOrderId(orderId, env);
+    if (!paymentRecord) {
+      return { success: false, error: 'ORDER_NOT_FOUND', message: 'Order tidak ditemukan.' };
     }
 
-    // ── Method guard ─────────────────────────────────────────────────────────
-    if (event.httpMethod !== 'POST') {
-      return {
-        statusCode: 405,
-        headers: corsHeaders,
-        body: JSON.stringify({ success: false, error: 'METHOD_NOT_ALLOWED' })
-      };
-    }
+    var donationRecord = SpreadsheetService.findRecordById(CONFIG.SHEETS.DONATIONS, paymentRecord.donation_id, env) || {};
 
-    // ── Midtrans Dashboard "test ping" acknowledgement ─────────────────────
-    // When the Payment Notification URL is saved in Midtrans Dashboard, it sends
-    // a synthetic POST (often an empty body, missing signature_key, or an
-    // order_id like "payment_notif_test_..."). Acknowledge immediately with
-    // 200 so the Dashboard accepts the URL. These pings carry no data and are
-    // NEVER forwarded to Apps Script. Real notifications are unaffected:
-    // SHA-512 signature_key verification below remains enforced for everything
-    // else.
-    const rawBody = String(event.body || '');
-    const isTestPingBody = !rawBody.trim();
-
-    if (isTestPingBody) {
-      return {
-        statusCode: 200,
-        headers: corsHeaders,
-        body: JSON.stringify({
-          success: true,
-          message: 'Midtrans webhook test ping acknowledged'
-        })
-      };
-    }
-
-    let parsedBody = null;
-    try {
-      parsedBody = JSON.parse(rawBody);
-    } catch (e) {
-      return {
-        statusCode: 200,
-        headers: corsHeaders,
-        body: JSON.stringify({
-          success: true,
-          message: 'Midtrans webhook test ping acknowledged'
-        })
-      };
-    }
-
-    if (parsedBody && typeof parsedBody === 'object' && !Array.isArray(parsedBody) &&
-        typeof parsedBody.order_id === 'string' &&
-        parsedBody.order_id.startsWith('payment_notif_test_')) {
-      return {
-        statusCode: 200,
-        headers: corsHeaders,
-        body: JSON.stringify({
-          success: true,
-          message: 'Midtrans webhook test ping acknowledged'
-        })
-      };
-    }
-
-    // ── Config resolution ────────────────────────────────────────────────────
-    // Trim pasted environment values (newlines/CRLF/stray spaces from the
-    // Netlify UI or .env files are a common cause of valid signatures being
-    // rejected with 401).
-    const serverKey = String(
-  injectedDeps.serverKey !== undefined
-    ? injectedDeps.serverKey
-    : (process.env.MIDTRANS_WEBHOOK_KEY || process.env.MIDTRANS_SERVER_KEY || '')
-  ).trim();
-
-    const appsScriptUrl = String(injectedDeps.appsScriptUrl || process.env.APPS_SCRIPT_URL || '').trim();
-    const gatewaySecret = String(injectedDeps.gatewaySecret || process.env.WEBHOOK_SECRET_KEY || '').trim();
-
-    if (!serverKey) {
-      return {
-        statusCode: 503,
-        headers: corsHeaders,
-        body: JSON.stringify({
-          success: false,
-          error: 'CONFIG_MISSING',
-          message: 'MIDTRANS_SERVER_KEY belum dikonfigurasi di environment.'
-        })
-      };
-    }
-
-    if (!appsScriptUrl || !gatewaySecret) {
-      return {
-        statusCode: 503,
-        headers: corsHeaders,
-        body: JSON.stringify({
-          success: false,
-          error: 'CONFIG_MISSING',
-          message: 'APPS_SCRIPT_URL dan WEBHOOK_SECRET_KEY wajib dikonfigurasi.'
-        })
-      };
-    }
-
-    // ── Body (already parsed & test-ping filtered above) ─────────────────────
-    const body = parsedBody || {};
-
-    // ── Field validation ─────────────────────────────────────────────────────
-    const fieldCheck = validateMidtransPayload(body);
-    if (!fieldCheck.valid) {
-      return {
-        statusCode: 400,
-        headers: corsHeaders,
-        body: JSON.stringify({
-          success: false,
-          error: 'VALIDATION_FAILED',
-          errors: fieldCheck.errors
-        })
-      };
-    }
-
-    // ── Signature validation ─────────────────────────────────────────────────
-    const sigValid = validateMidtransSignature(
-      body.order_id,
-      body.status_code,
-      body.gross_amount,
-      serverKey,
-      body.signature_key
-    );
-
-    if (!sigValid) {
-      return {
-        statusCode: 401,
-        headers: corsHeaders,
-        body: JSON.stringify({
-          success: false,
-          error: 'INVALID_SIGNATURE',
-          message: 'Signature Midtrans tidak valid. Notifikasi ditolak.'
-        })
-      };
-    }
-
-    // ── Status mapping ───────────────────────────────────────────────────────
-    const statusMap = mapMidtransStatus(body.transaction_status, body.fraud_status);
-
-    // ── Skip unknown/unhandled statuses without error ────────────────────────
-    if (statusMap.action === 'SKIP') {
-      return {
-        statusCode: 200,
-        headers: corsHeaders,
-        body: JSON.stringify({
-          success: true,
-          skipped: true,
-          reason: statusMap.reason
-        })
-      };
-    }
-
-    // ── Forward to Apps Script ────────────────────────────────────────────────
-    if (!fetchFn) {
-      return {
-        statusCode: 500,
-        headers: corsHeaders,
-        body: JSON.stringify({
-          success: false,
-          error: 'FETCH_UNAVAILABLE',
-          message: 'Fetch API tidak tersedia di runtime.'
-        })
-      };
-    }
-
-    const forwardPayload = {
-      // Midtrans identifiers
-      order_id: body.order_id,
-      midtrans_transaction_id: body.transaction_id,
-      // Raw Midtrans fields (for audit)
-      transaction_status: body.transaction_status,
-      fraud_status: body.fraud_status || '',
-      payment_type: body.payment_type || '',
-      gross_amount: body.gross_amount,
-      status_code: body.status_code,
-      transaction_time: body.transaction_time || '',
-      // System-mapped values
-      mapped_payment_status: statusMap.paymentStatus,
-      mapped_donation_status: statusMap.donationStatus,
-      mapped_action: statusMap.action,
-      mapped_reason: statusMap.reason,
-      // Source tag (separates Midtrans from bank-email pipeline)
-      source: 'MIDTRANS_WEBHOOK'
+    return {
+      success: true,
+      order_id: orderId,
+      payment_id: paymentRecord.id,
+      donation_id: paymentRecord.donation_id,
+      payment_status: paymentRecord.status,
+      donation_status: donationRecord.status || '',
+      amount: normalizeGrossAmount(paymentRecord.amount) || 0,
+      paid_amount: normalizeGrossAmount(paymentRecord.paid_amount) || 0,
+      paid_at: paymentRecord.paid_at || '',
+      external_reference_id: paymentRecord.external_reference_id || ''
     };
+  }
 
-    try {
-      const result = await forwardToAppsScript(appsScriptUrl, gatewaySecret, fetchFn, forwardPayload);
-
-      // If Apps Script returns duplicate signal, treat as 200 (idempotent OK)
-      if (result.body && result.body.duplicate) {
-        return {
-          statusCode: 200,
-          headers: corsHeaders,
-          body: JSON.stringify({
-            success: true,
-            duplicate: true,
-            message: result.body.message || 'Duplicate notification — already processed'
-          })
-        };
+  return {
+    confirmPayment: confirmPayment,
+    checkPaymentStatus: checkPaymentStatus,
+    mapMidtransStatus: function (ts, fs) {
+      var tsL = String(ts || '').toLowerCase().trim();
+      var fsL = String(fs || '').toLowerCase().trim();
+      switch (tsL) {
+        case 'settlement': return { paymentStatus: 'SUCCESS', donationStatus: 'PAID', action: 'CONFIRM' };
+        case 'capture':
+          if (fsL === 'challenge') return { paymentStatus: 'PENDING', donationStatus: 'IN_DOUBT', action: 'PENDING' };
+          return { paymentStatus: 'SUCCESS', donationStatus: 'PAID', action: 'CONFIRM' };
+        case 'pending': return { paymentStatus: 'PENDING', donationStatus: 'PENDING', action: 'PENDING' };
+        case 'deny': return { paymentStatus: 'FAILED', donationStatus: 'CANCELLED', action: 'CANCEL' };
+        case 'expire': return { paymentStatus: 'EXPIRED', donationStatus: 'EXPIRED', action: 'CANCEL' };
+        case 'cancel': return { paymentStatus: 'FAILED', donationStatus: 'CANCELLED', action: 'CANCEL' };
+        case 'failure': return { paymentStatus: 'FAILED', donationStatus: 'CANCELLED', action: 'CANCEL' };
+        case 'refund': return { paymentStatus: 'REFUNDED', donationStatus: 'REFUNDED', action: 'CANCEL' };
+        default: return { paymentStatus: 'FAILED', donationStatus: 'CANCELLED', action: 'SKIP' };
       }
-
-      return {
-        statusCode: result.httpStatus >= 200 && result.httpStatus < 300 ? 200 : result.httpStatus,
-        headers: corsHeaders,
-        body: JSON.stringify(result.body)
-      };
-    } catch (err) {
-      return {
-        statusCode: 502,
-        headers: corsHeaders,
-        body: JSON.stringify({
-          success: false,
-          error: 'BAD_GATEWAY',
-          message: 'Gagal meneruskan notifikasi Midtrans ke backend: ' + err.message
-        })
-      };
-    }
+    },
+    isTerminalPaymentStatus: isTerminalPaymentStatus,
+    normalizeGrossAmount: normalizeGrossAmount
   };
-};
-
-// Export individual helpers for unit testing
-exports.validateMidtransSignature = validateMidtransSignature;
-exports.validateMidtransPayload = validateMidtransPayload;
-exports.mapMidtransStatus = mapMidtransStatus;
-
-exports.handler = exports.createHandler();
+})();

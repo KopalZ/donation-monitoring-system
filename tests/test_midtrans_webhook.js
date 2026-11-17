@@ -179,6 +179,36 @@ section('A. validateMidtransSignature');
     validateMidtransSignature(orderId, statusCode, grossAmount, serverKey, 'abc') === false,
     'A10: Short invalid hex returns false (no throw)'
   );
+
+  // A11/A12: pasted server key with newline/CRLF/space (Netlify env hygiene)
+  assert(
+    validateMidtransSignature(orderId, statusCode, grossAmount, serverKey + '\r\n', validSig) === true,
+    'A11: Server key with trailing CRLF still validates (env paste hygiene)'
+  );
+  assert(
+    validateMidtransSignature(orderId, statusCode, grossAmount, serverKey + ' ', validSig) === true,
+    'A12: Server key with trailing space still validates'
+  );
+
+  // A13: gross_amount re-serialized as a JSON number (10724) must match the
+  // 2-decimal signature Midtrans signed ("10724.00")
+  const grossTwoDec = computeSignature(orderId, statusCode, '10724.00', serverKey);
+  assert(
+    validateMidtransSignature(orderId, statusCode, 10724, serverKey, grossTwoDec) === true,
+    'A13: JSON-number gross_amount matches canonical 2-decimal signature'
+  );
+
+  // A14: received signature with transport whitespace/newline still validates
+  assert(
+    validateMidtransSignature(orderId, statusCode, grossAmount, serverKey, validSig + '\n') === true,
+    'A14: Signature with trailing newline is trimmed before comparison'
+  );
+
+  // A15: regression guard — a genuinely wrong key is still rejected
+  assert(
+    validateMidtransSignature(orderId, statusCode, grossAmount, 'WRONG_KEY\r\n', validSig) === false,
+    'A15: Wrong key (even with CRLF) still returns false'
+  );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -386,6 +416,15 @@ section('D. Handler: configuration and method guards');
     // D9: Strictness intact — REAL order_id with bad signature still 401
     const d9 = await runHandler(makeDeps(), {}, { signature_key: 'deadbeef' });
     assert(d9.statusCode === 401, 'D9: Real notification with bad signature → 401 (SHA-512 verification intact)');
+
+    // D10: Server key pasted into the environment with CRLF must still verify
+    // (the exact failure that made a valid Midtrans sandbox notification 401)
+    const d10 = await runHandler(
+      makeDeps({ serverKey: TEST_SERVER_KEY + '\r\n', fetchFn: async () => ({ status: 200, text: async () => '{"success":true}' }) }),
+      {},
+      { transaction_status: 'settlement' }
+    );
+    assert(d10.statusCode === 200, 'D10: serverKey env with CRLF paste still verifies (no 401)');
 
     // ─────────────────────────────────────────────────────────────────────────
     section('E. Full webhook flow (integration)');
