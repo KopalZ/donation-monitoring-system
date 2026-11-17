@@ -118,40 +118,24 @@ const API = (function() {
   }
 
   /**
-   * LIVE mode helpers. LIVE never falls back to local/demo data.
+   * LIVE mode helpers. LIVE uses secure V2 RBAC endpoints with session cookies.
    */
   function isLiveMode(config) {
     return config.mode === 'live';
   }
 
-  function requireLiveConfig(config) {
-    if (!config.apiUrl) {
-      throw new Error('Mode LIVE membutuhkan URL Backend Netlify.');
-    }
-    if (!config.secretKey) {
-      throw new Error('Mode LIVE membutuhkan Secret Key backend.');
-    }
-  }
-
-  function liveHeaders(config) {
-    return {
-      'Content-Type': 'application/json',
-      'X-Webhook-Secret': config.secretKey || ''
-    };
-  }
-
   function liveBase(config) {
     let base = String(config.apiUrl || '').trim().replace(/\/+$/, '');
-    // Accept root URL, /api, /api/summary, or /webhook/bank.
-    base = base.replace(/\/api(\/[^/]*)?$/, '');
+    base = base.replace(/\/api(\/v2)?(\/[^/]*)?$/, '');
     base = base.replace(/\/webhook\/bank$/, '');
     return base;
   }
 
   function liveEndpoint(config, path, params) {
-    const url = new URL(liveBase(config) + path);
+    const base = liveBase(config) || (typeof window !== 'undefined' ? window.location.origin : '');
+    const url = new URL(path, base || 'http://localhost');
     Object.keys(params || {}).forEach(key => {
-      if (params[key] !== undefined && params[key] !== '') {
+      if (params[key] !== undefined && params[key] !== '' && params[key] !== 'ALL') {
         url.searchParams.set(key, params[key]);
       }
     });
@@ -159,16 +143,29 @@ const API = (function() {
   }
 
   async function readJsonResponse(resp) {
-    const text = await resp.text();
-    if (!text) return {};
-    try {
-      return JSON.parse(text);
-    } catch (e) {
-      throw new Error(`Respons backend bukan JSON (HTTP ${resp.status}).`);
+    if (!resp) return {};
+    if (typeof resp.text === 'function') {
+      const text = await resp.text();
+      if (!text) return {};
+      try {
+        return JSON.parse(text);
+      } catch (e) {
+        throw new Error(`Respons backend bukan JSON (HTTP ${resp.status}).`);
+      }
     }
+    if (typeof resp.json === 'function') {
+      return await resp.json();
+    }
+    return {};
   }
 
   function liveErrorMessage(json, status) {
+    if (status === 401) {
+      return (json && json.message) || 'Sesi login Anda telah kedaluwarsa atau belum masuk. Silakan login kembali.';
+    }
+    if (status === 403) {
+      return (json && json.message) || 'Akses ditolak (HTTP 403): Role Anda tidak memiliki izin untuk fitur ini.';
+    }
     if (json && json.message) return json.message;
     if (json && json.errors && json.errors.length) return json.errors.join('; ');
     if (json && json.error) return json.error;
@@ -185,7 +182,7 @@ const API = (function() {
   }
 
   /**
-   * Fetch Dashboard Summary
+   * Fetch Dashboard Summary (V2 RBAC /api/v2/summary)
    */
   async function fetchSummary() {
     const config = getConfig();
@@ -193,17 +190,22 @@ const API = (function() {
       return computeLocalSummary();
     }
 
-    requireLiveConfig(config);
-    const url = liveEndpoint(config, '/api/summary');
+    // V2 RBAC Endpoint with credentials: 'include' (no DASHBOARD_SECRET)
+    const url = liveEndpoint(config, '/api/v2/summary');
 
     const resp = await fetch(url, {
       method: 'GET',
-      mode: 'cors',
-      headers: liveHeaders(config)
+      credentials: 'include',
+      headers: {
+        'Accept': 'application/json'
+      }
     });
     const json = await readJsonResponse(resp);
 
     if (!resp.ok || !json.success || !json.data) {
+      if (resp.status === 401 && typeof Auth !== 'undefined' && Auth.checkSession) {
+        Auth.checkSession();
+      }
       throw new Error(liveErrorMessage(json, resp.status));
     }
 
@@ -212,7 +214,7 @@ const API = (function() {
   }
 
   /**
-   * Fetch Transactions List with filters
+   * Fetch Transactions List with filters (V2 RBAC /api/v2/transactions)
    */
   async function fetchTransactions(filters = {}) {
     const config = getConfig();
@@ -242,23 +244,39 @@ const API = (function() {
       return results;
     }
 
-    requireLiveConfig(config);
-    const url = liveEndpoint(config, '/api/transactions', {
+    // V2 RBAC Endpoint with credentials: 'include'
+    const url = liveEndpoint(config, '/api/v2/transactions', {
       bank: filters.bank,
       status: filters.status
     });
 
     const resp = await fetch(url, {
       method: 'GET',
-      mode: 'cors',
-      headers: liveHeaders(config)
+      credentials: 'include',
+      headers: {
+        'Accept': 'application/json'
+      }
     });
     const json = await readJsonResponse(resp);
 
     if (!resp.ok || !json.success || !Array.isArray(json.data)) {
+      if (resp.status === 401 && typeof Auth !== 'undefined' && Auth.checkSession) {
+        Auth.checkSession();
+      }
       throw new Error(liveErrorMessage(json, resp.status));
     }
-    return json.data;
+
+    let txList = json.data;
+    if (filters.search) {
+      const q = filters.search.toLowerCase();
+      txList = txList.filter(t =>
+        (t.transaction_id && t.transaction_id.toLowerCase().includes(q)) ||
+        (t.description && t.description.toLowerCase().includes(q)) ||
+        (t.bank && t.bank.toLowerCase().includes(q)) ||
+        (t.account_alias && t.account_alias.toLowerCase().includes(q))
+      );
+    }
+    return txList;
   }
 
   /**
@@ -357,21 +375,92 @@ const API = (function() {
   }
 
   /**
-   * Update Verification Status (Reconciliation)
+   * Create Midtrans Donation Order via BFF
+   */
+  async function createDonationOrder(payload) {
+    const config = getConfig();
+    if (!isLiveMode(config)) {
+      // Local simulation for demo mode
+      const orderId = 'INV-SIM-' + Date.now();
+      const grossAmount = Number(payload.amount) || 50000;
+      return {
+        success: true,
+        order_id: orderId,
+        gross_amount: grossAmount,
+        snap_token: 'mock-snap-token-' + orderId,
+        redirect_url: 'https://app.sandbox.midtrans.com/snap/v2/vtweb/mock-snap-token-' + orderId,
+        is_mock: true,
+        message: 'Order simulasi lokal berhasil dibuat.'
+      };
+    }
+
+    const endpoint = liveEndpoint(config, '/api/donations/order');
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      },
+      body: JSON.stringify(payload)
+    });
+    return await readJsonResponse(resp);
+  }
+
+  /**
+   * Check Donation Payment Status via BFF
+   */
+  async function checkDonationStatus(orderId) {
+    const config = getConfig();
+    if (!isLiveMode(config)) {
+      // Local simulation check
+      const localTx = localTransactions.find(t => t.transaction_id === orderId || t.source_message_id === orderId);
+      if (localTx) {
+        return {
+          success: true,
+          order_id: orderId,
+          payment_status: 'SUCCESS',
+          donation_status: 'PAID'
+        };
+      }
+      return {
+        success: true,
+        order_id: orderId,
+        payment_status: 'PENDING',
+        donation_status: 'PENDING'
+      };
+    }
+
+    const endpoint = liveEndpoint(config, `/api/donations/status?order_id=${encodeURIComponent(orderId)}`);
+    const resp = await fetch(endpoint, {
+      method: 'GET',
+      headers: { 'Accept': 'application/json' }
+    });
+    return await readJsonResponse(resp);
+  }
+
+  /**
+   * Update Verification Status (Reconciliation via /api/v2/verify)
    */
   async function updateStatus(txId, newStatus) {
     const config = getConfig();
     if (isLiveMode(config)) {
-      requireLiveConfig(config);
-      const url = liveEndpoint(config, '/api/verify');
+      const url = liveEndpoint(config, '/api/v2/verify');
 
       const resp = await fetch(url, {
         method: 'POST',
-        headers: liveHeaders(config),
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+          'Accept': 'application/json'
+        },
         body: JSON.stringify({ transaction_id: txId, new_status: newStatus })
       });
       const json = await readJsonResponse(resp);
       if (!resp.ok || json.success === false) {
+        if (resp.status === 401 && typeof Auth !== 'undefined' && Auth.checkSession) {
+          Auth.checkSession();
+        }
         throw new Error(liveErrorMessage(json, resp.status));
       }
       return json;
@@ -402,8 +491,18 @@ const API = (function() {
     fetchSummary,
     fetchTransactions,
     submitWebhookTransaction,
+    createDonationOrder,
+    checkDonationStatus,
     updateStatus,
     resetLocalData
   };
 })();
+
+if (typeof window !== 'undefined') {
+  window.API = API;
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { API };
+}
 

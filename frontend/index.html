@@ -9,6 +9,9 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
+  <meta name="google-signin-client_id" content="YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com">
+  <!-- Google Identity Services (GIS) Web SDK -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <!-- Chart.js for responsive data visualizations -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </head>
@@ -27,7 +30,7 @@
       </div>
 
       <nav class="sidebar-nav">
-        <a href="#" class="nav-item active" data-tab="overview">
+        <a href="#" class="nav-item active" data-tab="overview" data-permission="VIEW_FINANCIAL_SUMMARY">
           <span class="nav-icon">📊</span>
           <span>Ringkasan Eksekutif</span>
         </a>
@@ -35,7 +38,7 @@
           <span class="nav-icon">💝</span>
           <span>Donasi & Simulasi</span>
         </a>
-        <a href="#" class="nav-item" data-tab="transactions">
+        <a href="#" class="nav-item" data-tab="transactions" data-permission="VIEW_TRANSACTIONS">
           <span class="nav-icon">📑</span>
           <span>Buku Besar Transaksi</span>
         </a>
@@ -45,7 +48,7 @@
         </a>
         <a href="#" class="nav-item" data-tab="settings">
           <span class="nav-icon">⚙️</span>
-          <span>Integrasi & Panduan</span>
+          <span>Akun & Integrasi</span>
         </a>
       </nav>
 
@@ -77,6 +80,29 @@
 
           <div id="modeIndicatorBadge" class="status-pill status-demo">
             <span class="pulse-dot demo"></span> Mode: TEST (Sandbox Uji Rekening)
+          </div>
+
+          <!-- Auth & User Profile Widget -->
+          <div id="authWidget" class="auth-widget">
+            <div id="authLoadingIndicator" class="auth-loading hidden">
+              <span class="auth-spinner">⏳</span> Memeriksa sesi...
+            </div>
+            <div id="authUnauthenticated" class="auth-logged-out hidden">
+              <div id="googleSignInBtnContainer"></div>
+            </div>
+            <div id="authAuthenticated" class="auth-logged-in hidden">
+              <div class="user-profile-badge">
+                <img id="userAvatarImg" src="" alt="Avatar" class="user-avatar hidden" />
+                <div class="user-avatar-fallback" id="userAvatarFallback">👤</div>
+                <div class="user-details">
+                  <span class="user-name" id="userDisplayName">Pengguna</span>
+                  <span class="user-roles" id="userRolesBadges">DONOR</span>
+                </div>
+              </div>
+              <button id="btnLogout" class="btn-logout" title="Keluar dari sistem" onclick="App.handleLogout()">
+                Keluar 🚪
+              </button>
+            </div>
           </div>
 
           <button class="btn-refresh" id="btnRefresh" onclick="App.refreshDashboard()" title="Segarkan data">
@@ -248,15 +274,37 @@
                 <div class="form-group">
                   <label for="paymentMethod">Metode Pembayaran <span class="required-mark">*</span></label>
                   <select id="paymentMethod" class="form-select donation-input">
-                    <option value="">— Pilih bank —</option>
-                    <option value="BCA">BCA</option>
-                    <option value="MANDIRI">Mandiri</option>
-                    <option value="BNI">BNI</option>
-                    <option value="BRI">BRI</option>
-                    <option value="BSI">BSI</option>
-                    <option value="JAGO">Bank Jago</option>
+                    <option value="MIDTRANS" selected>Midtrans Sandbox (QRIS, GoPay, VA, Kartu Kredit)</option>
+                    <option value="BCA">BCA (Simulasi Bank)</option>
+                    <option value="MANDIRI">Mandiri (Simulasi Bank)</option>
+                    <option value="BNI">BNI (Simulasi Bank)</option>
+                    <option value="BRI">BRI (Simulasi Bank)</option>
+                    <option value="BSI">BSI (Simulasi Bank)</option>
+                    <option value="JAGO">Bank Jago (Simulasi Bank)</option>
                   </select>
                   <div class="field-error" id="errorPaymentMethod"></div>
+                </div>
+
+                <div class="form-group">
+                  <label for="donorEmail">Email Donatur (Opsional)</label>
+                  <input
+                    type="email"
+                    id="donorEmail"
+                    class="form-input donation-input"
+                    maxlength="100"
+                    placeholder="contoh: donatur@email.com"
+                    autocomplete="email">
+                </div>
+
+                <div class="form-group">
+                  <label for="donorPhone">Nomor WhatsApp/HP (Opsional)</label>
+                  <input
+                    type="tel"
+                    id="donorPhone"
+                    class="form-input donation-input"
+                    maxlength="20"
+                    placeholder="contoh: 081234567890"
+                    autocomplete="tel">
                 </div>
 
                 <div class="form-group">
@@ -618,6 +666,21 @@
           </div>
         </section>
 
+        <!-- SECTION: FORBIDDEN / ACCESS DENIED (403) -->
+        <section id="section-forbidden" class="view-section hidden">
+          <div class="forbidden-card card">
+            <div class="forbidden-icon">🚫</div>
+            <h2>Akses Ditolak (403 Forbidden)</h2>
+            <p id="forbiddenMessage">Role akun Anda tidak memiliki hak akses atau izin untuk membuka halaman ini.</p>
+            <div class="forbidden-meta">
+              <span id="forbiddenUserRole">Role Anda: [DONOR]</span>
+            </div>
+            <div class="forbidden-actions">
+              <button class="btn-primary" onclick="App.navigateToAllowedTab()">Kembali ke Halaman yang Diizinkan</button>
+            </div>
+          </div>
+        </section>
+
       </main>
     </div>
   </div>
@@ -653,6 +716,42 @@
       <div class="modal-footer">
         <button class="btn-outline" type="button" onclick="Donation.closeConfirmModal()">Batal</button>
         <button class="btn-primary" type="button" id="btnConfirmDonation" onclick="Donation.confirmDonation()">Konfirmasi Donasi</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Midtrans Sandbox Payment Simulator Modal -->
+  <div class="modal-overlay" id="midtransSnapModal" style="display:none;">
+    <div class="modal-dialog" style="max-width: 480px;">
+      <div class="modal-header" style="background: linear-gradient(135deg, #0A3977, #00529C); color: #fff;">
+        <h3 class="modal-title" style="color: #fff;">💳 Midtrans Sandbox Payment</h3>
+        <button class="modal-close" style="color: #fff;" onclick="Donation.closeSnapModal()">✕</button>
+      </div>
+      <div class="modal-body" style="padding: 20px;">
+        <div style="text-align: center; margin-bottom: 16px;">
+          <div style="font-size: 13px; color: #64748B;">Pesanan Donasi Beasiswa</div>
+          <div style="font-size: 24px; font-weight: 700; color: #0F172A;" id="snapModalAmount">Rp 0</div>
+          <div style="font-size: 12px; font-family: monospace; color: #00529C; margin-top: 4px;" id="snapModalOrderId">-</div>
+        </div>
+        <div style="background: #F1F5F9; border-radius: 8px; padding: 12px; font-size: 13px; margin-bottom: 16px;">
+          <div><strong>Metode:</strong> QRIS / GoPay / Virtual Account (Sandbox)</div>
+          <div><strong>Token:</strong> <span id="snapModalToken" style="font-family: monospace; font-size: 11px;">-</span></div>
+          <div style="margin-top: 6px; font-size: 11px; color: #64748B;">Simulasi pembayaran ini langsung mengirim notifikasi webhook ke backend.</div>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+          <button type="button" class="btn-primary" style="background: #059669; border-color: #059669;" onclick="Donation.simulateSnapAction('settlement')">
+            ✅ Bayar Sekarang (Simulasi Sukses / Settlement)
+          </button>
+          <button type="button" class="btn-outline" style="color: #D97706; border-color: #D97706;" onclick="Donation.simulateSnapAction('pending')">
+            ⏳ Tandai Menunggu Pembayaran (Pending)
+          </button>
+          <button type="button" class="btn-outline" style="color: #DC2626; border-color: #DC2626;" onclick="Donation.simulateSnapAction('expire')">
+            ❌ Batalkan / Kadaluwarsa (Expire/Cancel)
+          </button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-outline" onclick="Donation.closeSnapModal()">Tutup Jendela</button>
       </div>
     </div>
   </div>
@@ -700,7 +799,9 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- App Scripts -->
+  <script src="https://app.sandbox.midtrans.com/snap/snap.js" data-client-key="SB-Mid-client-MOCK" id="midtransSnapScript"></script>
   <script src="js/mockData.js"></script>
+  <script src="js/auth.js"></script>
   <script src="js/api.js"></script>
   <script src="js/charts.js"></script>
   <script src="js/simulator.js"></script>

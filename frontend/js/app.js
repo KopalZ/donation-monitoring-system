@@ -79,12 +79,54 @@ const App = (function() {
     setupFilters();
     setupSimulatorUI();
     setupSettingsUI();
+    setupAuth();
     if (typeof Donation !== 'undefined' && typeof Donation.init === 'function') {
       Donation.init();
     }
     startLiveClock();
 
     await refreshDashboard();
+  }
+
+  /**
+   * Setup Auth integration and event listeners
+   */
+  function setupAuth() {
+    if (typeof Auth === 'undefined') return;
+
+    // Setup logout button listener
+    const logoutBtn = document.getElementById('btnAuthLogout');
+    if (logoutBtn) {
+      logoutBtn.addEventListener('click', async (e) => {
+        e.preventDefault();
+        await handleLogout();
+      });
+    }
+
+    // Subscribe to Auth state changes
+    Auth.subscribe((state, user, error) => {
+      renderAuthUI(state, user, error);
+      updateNavVisibility();
+
+      // If user became unauthenticated or role changed, check if activeTab is still allowed
+      const isLive = API.getConfig().mode === 'live';
+      if (isLive) {
+        if (activeTab === 'overview' && !Auth.hasPermission('VIEW_FINANCIAL_SUMMARY')) {
+          showForbiddenView('VIEW_FINANCIAL_SUMMARY', 'Ringkasan Keuangan Internal');
+        } else if (activeTab === 'transactions' && !Auth.hasPermission('VIEW_TRANSACTIONS')) {
+          showForbiddenView('VIEW_TRANSACTIONS', 'Daftar Mutasi Transaksi');
+        }
+      }
+    });
+
+    // Initialize Auth session check
+    Auth.init().then(() => {
+      renderAuthUI(Auth.getState(), Auth.getUser(), null);
+      updateNavVisibility();
+      Auth.initGoogleIdentityServices('googleSignInBtnContainer');
+    }).catch(err => {
+      console.warn('Auth init failed:', err.message);
+    });
   }
 
   /**
@@ -126,13 +168,34 @@ const App = (function() {
   }
 
   function switchTab(tabId) {
-    activeTab = tabId;
+    const isLive = API.getConfig().mode === 'live';
 
-    // Update active nav item
-    document.querySelectorAll('.nav-item').forEach(b => {
-      if (b.dataset.tab === tabId) b.classList.add('active');
-      else b.classList.remove('active');
-    });
+    // Enforce RBAC in LIVE mode
+    if (isLive && typeof Auth !== 'undefined') {
+      if (tabId === 'overview' && !Auth.hasPermission('VIEW_FINANCIAL_SUMMARY')) {
+        activeTab = tabId;
+        updateNavActiveTab(tabId);
+        showForbiddenView('VIEW_FINANCIAL_SUMMARY', 'Ringkasan Keuangan Internal (Butuh Role: EXECUTIVE, TREASURER, atau ADMIN)');
+        const sidebar = document.querySelector('.sidebar');
+        if (sidebar) sidebar.classList.remove('open');
+        return;
+      }
+      if (tabId === 'transactions' && !Auth.hasPermission('VIEW_TRANSACTIONS')) {
+        activeTab = tabId;
+        updateNavActiveTab(tabId);
+        showForbiddenView('VIEW_TRANSACTIONS', 'Daftar Mutasi Transaksi Bank (Butuh Role: TREASURER atau ADMIN)');
+        const sidebar = document.querySelector('.sidebar');
+        if (sidebar) sidebar.classList.remove('open');
+        return;
+      }
+    }
+
+    activeTab = tabId;
+    updateNavActiveTab(tabId);
+
+    // Hide forbidden section
+    const forbiddenSec = document.getElementById('section-forbidden');
+    if (forbiddenSec) forbiddenSec.classList.add('hidden');
 
     // Update active section
     document.querySelectorAll('.view-section').forEach(sec => {
@@ -157,16 +220,194 @@ const App = (function() {
     }
   }
 
+  function updateNavActiveTab(tabId) {
+    document.querySelectorAll('.nav-item').forEach(b => {
+      if (b.dataset.tab === tabId) b.classList.add('active');
+      else b.classList.remove('active');
+    });
+  }
+
+  /**
+   * Display 403 Forbidden Access Denied View
+   */
+  function showForbiddenView(requiredPermission, featureName) {
+    document.querySelectorAll('.view-section').forEach(sec => sec.classList.add('hidden'));
+    const forbiddenSec = document.getElementById('section-forbidden');
+    if (forbiddenSec) {
+      forbiddenSec.classList.remove('hidden');
+    }
+
+    const msgEl = document.getElementById('forbiddenMessage');
+    if (msgEl) {
+      msgEl.textContent = `Anda tidak memiliki izin (${requiredPermission}) untuk mengakses fitur ${featureName || 'ini'}.`;
+    }
+
+    const roleEl = document.getElementById('forbiddenUserRole');
+    if (roleEl) {
+      const roles = (typeof Auth !== 'undefined' && Auth.getRoles()) || [];
+      roleEl.textContent = roles.length > 0 ? roles.join(', ') : 'Belum Login / Pengguna Publik';
+    }
+  }
+
+  /**
+   * Navigate user to their highest allowed default tab
+   */
+  function navigateToAllowedTab() {
+    if (typeof Auth !== 'undefined' && Auth.hasPermission('VIEW_FINANCIAL_SUMMARY')) {
+      switchTab('overview');
+    } else {
+      switchTab('donation');
+    }
+  }
+
+  /**
+   * Update nav items visibility or active indicators based on permissions
+   */
+  function updateNavVisibility() {
+    const isLive = API.getConfig().mode === 'live';
+    const navButtons = document.querySelectorAll('.nav-item');
+
+    navButtons.forEach(btn => {
+      const perm = btn.dataset.permission;
+      if (!perm || !isLive || typeof Auth === 'undefined') {
+        btn.classList.remove('nav-item-restricted');
+        return;
+      }
+
+      const hasPerm = Auth.hasPermission(perm);
+      if (hasPerm) {
+        btn.classList.remove('nav-item-restricted');
+      } else {
+        btn.classList.add('nav-item-restricted');
+      }
+    });
+  }
+
+  /**
+   * Render Auth Topbar Widget
+   */
+  function renderAuthUI(state, user, error) {
+    const loadingEl = document.getElementById('authLoadingIndicator');
+    const unauthEl = document.getElementById('authUnauthenticated');
+    const authEl = document.getElementById('authAuthenticated');
+    const errorEl = document.getElementById('authErrorMessage');
+    const nameEl = document.getElementById('userDisplayName');
+    const badgesEl = document.getElementById('userRolesBadges');
+    const avatarImg = document.getElementById('userAvatarImg');
+    const avatarFallback = document.getElementById('userAvatarFallback');
+
+    if (!unauthEl || !authEl) return;
+
+    if (state === 'loading') {
+      if (loadingEl) loadingEl.classList.remove('hidden');
+      unauthEl.classList.add('hidden');
+      authEl.classList.add('hidden');
+      if (errorEl) errorEl.classList.add('hidden');
+      return;
+    }
+
+    if (loadingEl) loadingEl.classList.add('hidden');
+
+    if (state === 'authenticated' && user) {
+      unauthEl.classList.add('hidden');
+      authEl.classList.remove('hidden');
+      if (errorEl) errorEl.classList.add('hidden');
+
+      if (nameEl) {
+        nameEl.textContent = user.display_name || user.name || user.email || 'Pengguna';
+      }
+
+      if (badgesEl) {
+        const roles = Array.isArray(user.roles) ? user.roles : [];
+        badgesEl.innerHTML = roles.map(r => {
+          const roleUpper = escapeHtml(String(r).toUpperCase());
+          return `<span class="role-badge role-${roleUpper.toLowerCase()}">${roleUpper}</span>`;
+        }).join(' ');
+      }
+
+      const avatarSrc = user.photo_url || user.picture;
+      if (avatarSrc && avatarImg) {
+        avatarImg.src = avatarSrc;
+        avatarImg.classList.remove('hidden');
+        if (avatarFallback) avatarFallback.classList.add('hidden');
+      } else if (avatarFallback) {
+        const initial = (user.display_name || user.name || user.email || 'U').charAt(0).toUpperCase();
+        avatarFallback.textContent = initial;
+        avatarFallback.classList.remove('hidden');
+        if (avatarImg) avatarImg.classList.add('hidden');
+      }
+    } else {
+      // unauthenticated or error
+      authEl.classList.add('hidden');
+      unauthEl.classList.remove('hidden');
+
+      if (error && errorEl) {
+        errorEl.textContent = error;
+        errorEl.classList.remove('hidden');
+      } else if (errorEl) {
+        errorEl.classList.add('hidden');
+      }
+    }
+  }
+
+  /**
+   * Handle user logout with server-side session revocation
+   */
+  async function handleLogout() {
+    if (typeof Auth === 'undefined') return;
+
+    const logoutBtn = document.getElementById('btnAuthLogout');
+    if (logoutBtn) {
+      logoutBtn.disabled = true;
+      logoutBtn.textContent = 'Keluar...';
+    }
+
+    try {
+      const res = await Auth.logout();
+      if (res && res.success) {
+        showToast('Berhasil keluar dari sistem.', 'success');
+        switchTab('donation');
+      } else {
+        const msg = (res && res.message) ? res.message : 'Pencabutan sesi di server gagal.';
+        showToast(`Logout gagal: ${msg}`, 'error');
+      }
+    } catch (err) {
+      showToast(`Logout gagal: ${err.message}`, 'error');
+    } finally {
+      if (logoutBtn) {
+        logoutBtn.disabled = false;
+        logoutBtn.innerHTML = '<span class="logout-icon">🚪</span> Keluar';
+      }
+    }
+  }
+
   /**
    * Refresh all dashboard metrics & render charts
    */
   async function refreshDashboard() {
+    const isLive = API.getConfig().mode === 'live';
+
+    // In LIVE mode, verify permission before fetching internal summary
+    if (isLive && typeof Auth !== 'undefined' && !Auth.hasPermission('VIEW_FINANCIAL_SUMMARY')) {
+      if (activeTab === 'overview') {
+        showForbiddenView('VIEW_FINANCIAL_SUMMARY', 'Ringkasan Keuangan Internal');
+      }
+      return;
+    }
+
     const refreshBtn = document.getElementById('btnRefresh');
     if (refreshBtn) refreshBtn.classList.add('spinning');
 
     try {
       currentSummary = await API.fetchSummary();
-      currentTransactions = await API.fetchTransactions();
+      
+      // Transactions only fetched if user has permission
+      const canViewTx = !isLive || (typeof Auth !== 'undefined' && Auth.hasPermission('VIEW_TRANSACTIONS'));
+      if (canViewTx) {
+        currentTransactions = await API.fetchTransactions();
+      } else {
+        currentTransactions = [];
+      }
 
       renderKPIs(currentSummary);
       DashboardCharts.renderBankChart(currentSummary.donations_by_bank);
@@ -175,7 +416,7 @@ const App = (function() {
       renderModeBadge(currentSummary.mode);
 
       // Also render full transactions if user is on that tab
-      if (activeTab === 'transactions') {
+      if (activeTab === 'transactions' && canViewTx) {
         renderTransactionsTable(currentTransactions);
       }
     } catch (err) {
@@ -290,25 +531,37 @@ const App = (function() {
       return;
     }
 
+    const isLive = API.getConfig().mode === 'live';
+    const canReconcile = !isLive || (typeof Auth !== 'undefined' && Auth.hasPermission('RECONCILE_MUTATION'));
+
     tbody.innerHTML = transactions.slice(0, 7).map(tx => {
       const isCredit = tx.transaction_type === 'CREDIT';
       const amtClass = isCredit ? 'text-credit' : 'text-debit';
       const amtSign = isCredit ? '+ ' : '- ';
+      const safeId = escapeHtml(tx.transaction_id || '-');
+      const safeStatus = escapeHtml(tx.verification_status || '');
+      const safeBank = escapeHtml(tx.bank || 'Bank');
+      const safeDesc = escapeHtml(tx.description || '-');
+      const safeAcc = escapeHtml(tx.account_alias || '-');
+
+      const actionBtn = canReconcile
+        ? `<button class="btn-action-small" onclick="App.openReconcileModal('${safeId}', '${safeStatus}')" title="Ubah status rekonsiliasi">⚙️ Rekonsiliasi</button>`
+        : `<button class="btn-action-small btn-disabled" disabled title="Terkunci: Membutuhkan role TREASURER atau ADMIN">🔒 Terkunci</button>`;
 
       return `
         <tr>
           <td>
             <div class="bank-pill bank-${getBankClass(tx.bank)}">
-              ${tx.bank || 'Bank'}
+              ${safeBank}
             </div>
           </td>
           <td>
-            <div class="tx-id">${tx.transaction_id || '-'}</div>
+            <div class="tx-id">${safeId}</div>
             <div class="tx-date">${formatDateWIB(tx.transaction_date)}</div>
           </td>
           <td>
-            <div class="tx-desc">${tx.description || '-'}</div>
-            <div class="tx-acc">${tx.account_alias || '-'}</div>
+            <div class="tx-desc">${safeDesc}</div>
+            <div class="tx-acc">${safeAcc}</div>
           </td>
           <td class="text-right">
             <span class="tx-amount ${amtClass}">${amtSign}${formatIDR(tx.amount)}</span>
@@ -317,9 +570,7 @@ const App = (function() {
             ${renderStatusBadge(tx.verification_status)}
           </td>
           <td class="text-center">
-            <button class="btn-action-small" onclick="App.openReconcileModal('${tx.transaction_id}', '${tx.verification_status}')" title="Ubah status rekonsiliasi">
-              ⚙️ Rekonsiliasi
-            </button>
+            ${actionBtn}
           </td>
         </tr>
       `;
@@ -434,28 +685,41 @@ const App = (function() {
       return;
     }
 
+    const isLive = API.getConfig().mode === 'live';
+    const canReconcile = !isLive || (typeof Auth !== 'undefined' && Auth.hasPermission('RECONCILE_MUTATION'));
+
     tbody.innerHTML = transactions.map(tx => {
       const isCredit = tx.transaction_type === 'CREDIT';
       const amtClass = isCredit ? 'text-credit' : 'text-debit';
       const amtSign = isCredit ? '+ ' : '- ';
+      const safeId = escapeHtml(tx.transaction_id || '-');
+      const safeStatus = escapeHtml(tx.verification_status || '');
+      const safeBank = escapeHtml(tx.bank || 'Bank');
+      const safeDesc = escapeHtml(tx.description || '-');
+      const safeAcc = escapeHtml(tx.account_alias || '-');
+      const safeSource = escapeHtml(tx.source || 'GMAIL_AUTO');
+
+      const actionBtn = canReconcile
+        ? `<button class="btn-icon" onclick="App.openReconcileModal('${safeId}', '${safeStatus}')" title="Ubah Status Rekonsiliasi">✏️</button>`
+        : `<button class="btn-icon btn-disabled" disabled title="Terkunci: Membutuhkan role TREASURER atau ADMIN">🔒</button>`;
 
       return `
         <tr>
           <td>
             <div class="bank-pill bank-${getBankClass(tx.bank)}">
-              ${tx.bank || 'Bank'}
+              ${safeBank}
             </div>
           </td>
           <td>
-            <span class="mono-code">${tx.transaction_id || '-'}</span>
+            <span class="mono-code">${safeId}</span>
           </td>
           <td>${formatDateWIB(tx.transaction_date)}</td>
           <td>
-            <div class="tx-desc">${tx.description || '-'}</div>
-            <div class="tx-acc">${tx.account_alias || '-'}</div>
+            <div class="tx-desc">${safeDesc}</div>
+            <div class="tx-acc">${safeAcc}</div>
           </td>
           <td>
-            <span class="source-tag">${tx.source || 'GMAIL_AUTO'}</span>
+            <span class="source-tag">${safeSource}</span>
           </td>
           <td class="text-right">
             <span class="tx-amount ${amtClass}">${amtSign}${formatIDR(tx.amount)}</span>
@@ -463,9 +727,7 @@ const App = (function() {
           <td>${renderStatusBadge(tx.verification_status)}</td>
           <td class="text-center">
             <div class="action-btn-group">
-              <button class="btn-icon" onclick="App.openReconcileModal('${tx.transaction_id}', '${tx.verification_status}')" title="Ubah Status Rekonsiliasi">
-                ✏️
-              </button>
+              ${actionBtn}
             </div>
           </td>
         </tr>
@@ -529,12 +791,23 @@ const App = (function() {
    * Modal: Reconcile / Change Status
    */
   function openReconcileModal(txId, currentStatus) {
+    const isLive = API.getConfig().mode === 'live';
+    if (isLive && typeof Auth !== 'undefined' && !Auth.hasPermission('RECONCILE_MUTATION')) {
+      showToast('Akses ditolak: Hanya Bendahara (TREASURER) atau Admin yang dapat merekonsiliasi transaksi.', 'error');
+      return;
+    }
+
     const modal = document.getElementById('reconcileModal');
     if (!modal) return;
 
-    document.getElementById('modalTxId').textContent = txId;
-    document.getElementById('modalCurrentStatus').innerHTML = renderStatusBadge(currentStatus);
-    document.getElementById('selectNewStatus').value = currentStatus;
+    const idEl = document.getElementById('modalTxId');
+    if (idEl) idEl.textContent = txId;
+
+    const statusEl = document.getElementById('modalCurrentStatus');
+    if (statusEl) statusEl.innerHTML = renderStatusBadge(currentStatus);
+
+    const selectEl = document.getElementById('selectNewStatus');
+    if (selectEl) selectEl.value = currentStatus;
 
     modal.dataset.txId = txId;
     modal.classList.add('active');
@@ -747,8 +1020,8 @@ const App = (function() {
           secretKey: secretKeyInput ? secretKeyInput.value.trim() : '',
           mode: modeSelect ? modeSelect.value : 'demo'
         };
-        if (newCfg.mode === 'live' && (!newCfg.apiUrl || !newCfg.secretKey)) {
-          showToast('Mode LIVE membutuhkan URL Backend Netlify dan Secret Key.', 'error');
+        if (newCfg.mode === 'live' && !newCfg.apiUrl) {
+          showToast('Mode LIVE membutuhkan URL Backend Netlify.', 'error');
           return;
         }
         API.saveConfig(newCfg);
@@ -778,7 +1051,21 @@ const App = (function() {
     openReconcileModal,
     closeReconcileModal,
     saveReconciliation,
-    switchTab
+    switchTab,
+    handleLogout,
+    navigateToAllowedTab,
+    renderAuthUI,
+    updateNavVisibility,
+    showForbiddenView,
+    getActiveTab: () => activeTab
   };
 })();
+
+if (typeof window !== 'undefined') {
+  window.App = App;
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = App;
+}
 

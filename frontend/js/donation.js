@@ -18,14 +18,15 @@ const Donation = (function() {
   const HISTORY_LIMIT = 25;
   const STORAGE_KEY_HISTORY = 'upi_donation_sim_history';
 
-  const PAYMENT_METHODS = ['BCA', 'MANDIRI', 'BNI', 'BRI', 'BSI', 'JAGO'];
+  const PAYMENT_METHODS = ['BCA', 'MANDIRI', 'BNI', 'BRI', 'BSI', 'JAGO', 'MIDTRANS'];
   const PAYMENT_LABELS = {
     BCA: 'BCA',
     MANDIRI: 'Mandiri',
     BNI: 'BNI',
     BRI: 'BRI',
     BSI: 'BSI',
-    JAGO: 'Bank Jago'
+    JAGO: 'Bank Jago',
+    MIDTRANS: 'Midtrans Sandbox (QRIS, GoPay, VA, Kartu Kredit)'
   };
 
   const STATUS = {
@@ -35,6 +36,7 @@ const Donation = (function() {
   };
 
   let pendingInput = null;
+  let activeSnapOrder = null;
   let isSubmitting = false;
   let initialized = false;
 
@@ -344,7 +346,9 @@ const Donation = (function() {
       name: document.getElementById('donorName') ? document.getElementById('donorName').value : '',
       amount: document.getElementById('donationAmount') ? document.getElementById('donationAmount').value : '',
       method: document.getElementById('paymentMethod') ? document.getElementById('paymentMethod').value : '',
-      message: document.getElementById('donationMessage') ? document.getElementById('donationMessage').value : ''
+      message: document.getElementById('donationMessage') ? document.getElementById('donationMessage').value : '',
+      email: document.getElementById('donorEmail') ? document.getElementById('donorEmail').value : '',
+      phone: document.getElementById('donorPhone') ? document.getElementById('donorPhone').value : ''
     };
   }
 
@@ -658,6 +662,79 @@ const Donation = (function() {
       'Transaksi sedang dikirim ke ' + (mode === 'live' ? 'backend LIVE' : 'simulator lokal') + '.'
     );
 
+    // ── MIDTRANS PAYMENT GATEWAY FLOW ──────────────────────────────────────
+    if (input.method === 'MIDTRANS') {
+      try {
+        const orderPayload = {
+          donor_name: input.name,
+          amount: input.amount,
+          donor_email: input.email || '',
+          donor_phone: input.phone || '',
+          message_doa: input.message || '',
+          is_anonymous: false,
+          program_id: 'PRG-001',
+          payment_method: 'PAYMENT_GATEWAY',
+          channel_code: 'MIDTRANS'
+        };
+
+        const response = await API.createDonationOrder(orderPayload);
+        if (!response || !response.success) {
+          throw new Error(response?.message || 'Gagal membuat pesanan donasi di backend.');
+        }
+
+        entry.transaction_id = response.order_id;
+        entry.id = response.order_id;
+        entry.note = 'Pesanan dibuat. Menunggu pembayaran di Snap...';
+        saveHistory(history);
+        renderHistory();
+        renderStatus(STATUS.PENDING, entry, 'Pesanan dibuat (' + response.order_id + '). Silakan selesaikan pembayaran.');
+
+        activeSnapOrder = response;
+
+        // Open real Snap.js or Mock Snap Sandbox Simulator
+        if (typeof window !== 'undefined' && window.snap && typeof window.snap.pay === 'function' && !response.is_mock) {
+          window.snap.pay(response.snap_token, {
+            onSuccess: function(result) {
+              handleSnapCallback('success', response.order_id, result);
+            },
+            onPending: function(result) {
+              handleSnapCallback('pending', response.order_id, result);
+            },
+            onError: function(result) {
+              handleSnapCallback('error', response.order_id, result);
+            },
+            onClose: function() {
+              handleSnapCallback('close', response.order_id);
+            }
+          });
+        } else {
+          openSnapModal(response);
+        }
+        return;
+      } catch (err) {
+        if (typeof console !== 'undefined' && typeof console.error === 'function') {
+          console.error('Donation Midtrans submit error:', err);
+        }
+        const failureMessage = localizeSubmissionError(err);
+        entry.status = STATUS.FAILED;
+        entry.note = failureMessage;
+        saveHistory(history);
+        renderHistory();
+        renderStatus(STATUS.FAILED, entry, failureMessage);
+        showToast('Donasi gagal: ' + failureMessage, 'error');
+        return;
+      } finally {
+        isSubmitting = false;
+        if (confirmBtn) {
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = 'Konfirmasi Donasi';
+        }
+        if (donateBtn) donateBtn.disabled = false;
+        pendingInput = null;
+      }
+    }
+
+    // ── BANK TRANSFER / WEBHOOK SIMULATION FLOW ────────────────────────────
     try {
       const response = await API.submitWebhookTransaction(payload);
       const result = mapSubmissionResult(response);
@@ -794,6 +871,141 @@ const Donation = (function() {
     renderHistory();
   }
 
+  /* -------------------------------------------------------------------------
+   * Midtrans Snap Modal & Status Verification
+   * ---------------------------------------------------------------------- */
+
+  function openSnapModal(order) {
+    activeSnapOrder = order;
+    const modal = document.getElementById('midtransSnapModal');
+    if (!modal) return;
+    const amtEl = document.getElementById('snapModalAmount');
+    const orderEl = document.getElementById('snapModalOrderId');
+    const tokEl = document.getElementById('snapModalToken');
+    if (amtEl) amtEl.textContent = formatIDR(order.gross_amount);
+    if (orderEl) orderEl.textContent = 'Order ID: ' + (order.order_id || '-');
+    if (tokEl) tokEl.textContent = order.snap_token || '-';
+    modal.style.display = 'flex';
+  }
+
+  function closeSnapModal() {
+    const modal = document.getElementById('midtransSnapModal');
+    if (modal) modal.style.display = 'none';
+  }
+
+  async function simulateSnapAction(actionType) {
+    if (!activeSnapOrder) return;
+    const orderId = activeSnapOrder.order_id;
+    const grossAmount = activeSnapOrder.gross_amount;
+    closeSnapModal();
+
+    const history = loadHistory();
+    const entry = history.find(e => e.transaction_id === orderId) || {
+      transaction_id: orderId,
+      amount: grossAmount,
+      method: 'MIDTRANS'
+    };
+
+    renderStatus(
+      STATUS.PENDING,
+      entry,
+      'Memproses simulasi Midtrans (' + actionType.toUpperCase() + ')...'
+    );
+
+    // If settlement in demo mode, update local transactions so dashboard reflects it
+    const mode = getMode();
+    if (mode !== 'live' && actionType === 'settlement') {
+      const localTx = {
+        transaction_id: orderId,
+        bank: 'MIDTRANS',
+        transaction_date: new Date().toISOString(),
+        received_at: new Date().toISOString(),
+        transaction_type: 'CREDIT',
+        transaction_category: 'DONATION',
+        amount: grossAmount,
+        description: 'Donasi Beasiswa IKA UPI (Midtrans Sandbox)',
+        account_alias: 'MIDTRANS-GATEWAY',
+        source: 'MIDTRANS_WEBHOOK',
+        verification_status: 'VERIFIED',
+        processing_status: 'PROCESSED',
+        source_message_id: orderId
+      };
+      await API.submitWebhookTransaction(localTx);
+    }
+
+    await handleSnapCallback(actionType, orderId);
+  }
+
+  async function handleSnapCallback(type, orderId, result) {
+    closeSnapModal();
+    const history = loadHistory();
+    const entry = history.find(e => e.transaction_id === orderId) || {
+      transaction_id: orderId,
+      amount: activeSnapOrder?.gross_amount || 0,
+      method: 'MIDTRANS'
+    };
+
+    // Callback from frontend is NEVER trusted as final confirmation
+    renderStatus(
+      STATUS.PENDING,
+      entry,
+      'Callback Midtrans diterima (' + type.toUpperCase() + '). Memverifikasi status ke backend...'
+    );
+
+    await verifyBackendPaymentStatus(orderId, entry, history, 1);
+  }
+
+  async function verifyBackendPaymentStatus(orderId, entry, history, attempt) {
+    try {
+      const statusRes = await API.checkDonationStatus(orderId);
+      const isConfirmed = statusRes && statusRes.success &&
+        (statusRes.payment_status === 'SUCCESS' || statusRes.donation_status === 'PAID');
+      const isRejected = statusRes && statusRes.success &&
+        (statusRes.payment_status === 'FAILED' || statusRes.payment_status === 'EXPIRED');
+
+      if (isConfirmed) {
+        entry.status = STATUS.SUCCESS;
+        entry.note = 'Pembayaran terverifikasi BERHASIL oleh backend.';
+        saveHistory(history);
+        renderHistory();
+        renderStatus(STATUS.SUCCESS, entry, 'Pembayaran terverifikasi BERHASIL oleh backend.');
+        showToast('Donasi berhasil dikonfirmasi oleh sistem!', 'success');
+        resetForm();
+        if (typeof App !== 'undefined' && typeof App.refreshDashboard === 'function') {
+          App.refreshDashboard();
+        }
+        return;
+      } else if (isRejected) {
+        entry.status = STATUS.FAILED;
+        entry.note = 'Status pembayaran: ' + statusRes.payment_status;
+        saveHistory(history);
+        renderHistory();
+        renderStatus(STATUS.FAILED, entry, 'Pembayaran ditolak / kadaluwarsa (' + statusRes.payment_status + ').');
+        showToast('Pembayaran: ' + statusRes.payment_status, 'error');
+        return;
+      }
+
+      // If still PENDING
+      if (attempt < 3) {
+        setTimeout(function() {
+          verifyBackendPaymentStatus(orderId, entry, history, attempt + 1);
+        }, 1500);
+      } else {
+        entry.status = STATUS.PENDING;
+        entry.note = 'Menunggu konfirmasi webhook pembayaran.';
+        saveHistory(history);
+        renderHistory();
+        renderStatus(STATUS.PENDING, entry, 'Status: PENDING. Backend akan memperbarui jika mutasi sudah dikonfirmasi.');
+        showToast('Status saat ini: PENDING. Menunggu penyelesaian pembayaran.', 'info');
+      }
+    } catch (err) {
+      entry.status = STATUS.PENDING;
+      entry.note = 'Menunggu verifikasi: ' + err.message;
+      saveHistory(history);
+      renderHistory();
+    }
+  }
+
   return {
     init,
     refreshModeBanner,
@@ -801,6 +1013,11 @@ const Donation = (function() {
     openConfirmModal,
     closeConfirmModal,
     confirmDonation,
+    openSnapModal,
+    closeSnapModal,
+    simulateSnapAction,
+    handleSnapCallback,
+    verifyBackendPaymentStatus,
     // Pure helpers for automated tests
     formatIDR,
     parseAmount,
@@ -814,3 +1031,11 @@ const Donation = (function() {
     PAYMENT_METHODS
   };
 })();
+
+if (typeof window !== 'undefined') {
+  window.Donation = Donation;
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = Donation;
+}
