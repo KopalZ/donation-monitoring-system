@@ -331,17 +331,61 @@ section('D. Handler: configuration and method guards');
     );
     assert(d4.statusCode === 503, 'D4: Missing appsScriptUrl returns 503');
 
-    // D5: Empty body
-    const d5 = await createHandler(makeDeps())({
+    // D5: Midtrans Dashboard synthetic test ping — empty body → acknowledged
+    let pingFetchCallsD5 = 0;
+    const d5 = await createHandler(makeDeps({
+      fetchFn: async () => { pingFetchCallsD5++; return { status: 200, text: async () => '{}' }; }
+    }))({
       httpMethod: 'POST', headers: {}, body: '', path: '/'
     }, {});
-    assert(d5.statusCode === 400, 'D5: Empty body returns 400');
+    assert(d5.statusCode === 200, 'D5: Empty test-ping body returns 200');
+    const d5Body = JSON.parse(d5.body);
+    assert(d5Body.success === true, 'D5b: Test ping body success=true');
+    assert(d5Body.message === 'Midtrans webhook test ping acknowledged', 'D5c: Exact acknowledgement message');
+    assert(pingFetchCallsD5 === 0, 'D5d: Empty test ping is NOT forwarded to Apps Script');
 
-    // D6: Malformed JSON
-    const d6 = await createHandler(makeDeps())({
+    // D6: Malformed JSON (Dashboard probe) → acknowledged
+    let pingFetchCallsD6 = 0;
+    const d6 = await createHandler(makeDeps({
+      fetchFn: async () => { pingFetchCallsD6++; return { status: 200, text: async () => '{}' }; }
+    }))({
       httpMethod: 'POST', headers: {}, body: '{broken json', path: '/'
     }, {});
-    assert(d6.statusCode === 400, 'D6: Malformed JSON returns 400');
+    assert(d6.statusCode === 200, 'D6: Malformed JSON test ping returns 200');
+    const d6Body = JSON.parse(d6.body);
+    assert(d6Body.success === true && d6Body.message === 'Midtrans webhook test ping acknowledged',
+      'D6b: Malformed JSON acknowledged with exact message');
+    assert(pingFetchCallsD6 === 0, 'D6c: Malformed JSON test ping is NOT forwarded');
+
+    // D7: Synthetic test order_id prefix → acknowledged, never forwarded
+    let pingFetchCallsD7 = 0;
+    const d7 = await createHandler(makeDeps({
+      fetchFn: async () => { pingFetchCallsD7++; return { status: 200, text: async () => '{}' }; }
+    }))({
+      httpMethod: 'POST', headers: {}, path: '/',
+      body: JSON.stringify({ order_id: 'payment_notif_test_7e4f', status_code: '200' })
+    }, {});
+    assert(d7.statusCode === 200, 'D7: order_id payment_notif_test_* returns 200');
+    const d7Body = JSON.parse(d7.body);
+    assert(d7Body.success === true && d7Body.message === 'Midtrans webhook test ping acknowledged',
+      'D7b: Test order_id acknowledged with exact message');
+    assert(pingFetchCallsD7 === 0, 'D7c: payment_notif_test_ ping is NOT forwarded to Apps Script');
+
+    // D8: Strictness intact — a REAL order_id without signature_key is still
+    // rejected (the test-ping shortcut must not weaken verification)
+    const noSigBody = makeMidtransBody();
+    delete noSigBody.signature_key;
+    const d8 = await createHandler(makeDeps())({
+      httpMethod: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(noSigBody), path: '/webhook/midtrans'
+    }, {});
+    assert(d8.statusCode === 400, 'D8: Real notification missing signature_key still fails validation');
+    const d8Body = JSON.parse(d8.body);
+    assert(d8Body.error === 'VALIDATION_FAILED', 'D8b: Missing signature_key is VALIDATION_FAILED, not acknowledged');
+
+    // D9: Strictness intact — REAL order_id with bad signature still 401
+    const d9 = await runHandler(makeDeps(), {}, { signature_key: 'deadbeef' });
+    assert(d9.statusCode === 401, 'D9: Real notification with bad signature → 401 (SHA-512 verification intact)');
 
     // ─────────────────────────────────────────────────────────────────────────
     section('E. Full webhook flow (integration)');

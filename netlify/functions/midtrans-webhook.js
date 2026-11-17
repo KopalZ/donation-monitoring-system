@@ -264,6 +264,55 @@ exports.createHandler = function (injectedDeps = {}) {
       };
     }
 
+    // ── Midtrans Dashboard "test ping" acknowledgement ─────────────────────
+    // When the Payment Notification URL is saved in Midtrans Dashboard, it sends
+    // a synthetic POST (often an empty body, missing signature_key, or an
+    // order_id like "payment_notif_test_..."). Acknowledge immediately with
+    // 200 so the Dashboard accepts the URL. These pings carry no data and are
+    // NEVER forwarded to Apps Script. Real notifications are unaffected:
+    // SHA-512 signature_key verification below remains enforced for everything
+    // else.
+    const rawBody = String(event.body || '');
+    const isTestPingBody = !rawBody.trim();
+
+    if (isTestPingBody) {
+      return {
+        statusCode: 200,
+        headers: corsHeaders,
+        body: JSON.stringify({
+          success: true,
+          message: 'Midtrans webhook test ping acknowledged'
+        })
+      };
+    }
+
+    let parsedBody = null;
+    try {
+      parsedBody = JSON.parse(rawBody);
+    } catch (e) {
+      return {
+        statusCode: 200,
+        headers: corsHeaders,
+        body: JSON.stringify({
+          success: true,
+          message: 'Midtrans webhook test ping acknowledged'
+        })
+      };
+    }
+
+    if (parsedBody && typeof parsedBody === 'object' && !Array.isArray(parsedBody) &&
+        typeof parsedBody.order_id === 'string' &&
+        parsedBody.order_id.startsWith('payment_notif_test_')) {
+      return {
+        statusCode: 200,
+        headers: corsHeaders,
+        body: JSON.stringify({
+          success: true,
+          message: 'Midtrans webhook test ping acknowledged'
+        })
+      };
+    }
+
     // ── Config resolution ────────────────────────────────────────────────────
     const serverKey =
       injectedDeps.serverKey !== undefined
@@ -297,33 +346,8 @@ exports.createHandler = function (injectedDeps = {}) {
       };
     }
 
-    // ── Parse body ───────────────────────────────────────────────────────────
-    let body = {};
-    try {
-      const raw = event.body || '';
-      if (!raw || raw.trim() === '') {
-        return {
-          statusCode: 400,
-          headers: corsHeaders,
-          body: JSON.stringify({
-            success: false,
-            error: 'EMPTY_BODY',
-            message: 'Request body kosong.'
-          })
-        };
-      }
-      body = JSON.parse(raw);
-    } catch (e) {
-      return {
-        statusCode: 400,
-        headers: corsHeaders,
-        body: JSON.stringify({
-          success: false,
-          error: 'INVALID_JSON',
-          message: 'Request body bukan JSON valid: ' + e.message
-        })
-      };
-    }
+    // ── Body (already parsed & test-ping filtered above) ─────────────────────
+    const body = parsedBody || {};
 
     // ── Field validation ─────────────────────────────────────────────────────
     const fieldCheck = validateMidtransPayload(body);
