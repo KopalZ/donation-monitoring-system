@@ -1,0 +1,17 @@
+[SYNTHETIC]
+Pengirim: notifikasi@bni.co.id
+Subjek: Notifikasi Transaksi Rekening BNI
+
+Yth. Nasabah BNI,
+
+Kami informasikan adanya transaksi pada rekening BNI Anda dengan rincian sbb:
+
+No. Rekening     : 023-8819-201
+Nama             : PENGELOLA BEASISWA IKA UPI
+Tgl/Jam          : 11 Nov 2026 10:05:44 WIB
+Jenis Mutasi     : Transfer Keluar (DB)
+Jumlah           : Rp 425.000,00
+Berita Transaksi : PEMBAYARAN TAGIHAN LISTRIK KANTOR
+No. Transaksi    : BNI-20261111-4477
+
+PT Bank Negara Indonesia (Persero) Tbk.

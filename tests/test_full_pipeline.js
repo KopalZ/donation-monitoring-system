@@ -33,7 +33,7 @@ const sandbox = {
       getProperty: (key) => {
         if (key === 'MANAGEMENT_EMAILS') return 'pengurus-test@example.com';
         if (key === 'WEBHOOK_SECRET_KEY') return 'test_secret_123';
-        if (key === 'APP_ENV') return 'TEST';
+        if (key === 'APP_ENV') return sandbox.currentEnv || 'TEST';
         return null;
       }
     })
@@ -298,7 +298,8 @@ console.log('\n======================================================');
 console.log('🚀 PIPELINE TEST 5: NOTIFICATION EMAIL CONDITIONS');
 console.log('======================================================');
 
-// 5a. CREDIT transaction sends exactly one notification email.
+// 5a. CREDIT transaction sends exactly one notification email in PRODUCTION.
+sandbox.currentEnv = 'PRODUCTION';
 const sentBeforeCredit = (mockDatabase.sentEmails || []).length;
 const notifCreditRes = TransactionService.processTransaction({
   transaction_id: 'NOTIF-CREDIT-001',
@@ -307,7 +308,7 @@ const notifCreditRes = TransactionService.processTransaction({
   amount: 1000,
   description: 'Uji notifikasi CREDIT',
   transaction_date: '2026-11-11T09:00:00+07:00'
-}, 'WEBHOOK_SIMULATION', 'TEST');
+}, 'WEBHOOK_SIMULATION', 'PRODUCTION');
 const sentAfterCredit = (mockDatabase.sentEmails || []).length;
 test('CREDIT transaction sends exactly one notification email', notifCreditRes.success === true && (sentAfterCredit - sentBeforeCredit) === 1);
 const creditEmail = mockDatabase.sentEmails[sentAfterCredit - 1];

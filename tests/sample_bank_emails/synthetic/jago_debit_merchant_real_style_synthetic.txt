@@ -1,0 +1,12 @@
+[SANITIZED - MILESTONE 3.5.4-C, BASED ON USER-PROVIDED REAL EMAIL EXAMPLE]
+[BUKAN email asli. Tidak ada data sensitif asli. Hanya field yang diberikan user yang diisi.]
+[Field yang tidak diberikan user TIDAK dicantumkan — lihat bagian AKHIR file.]
+
+Bank: Bank Jago
+Jenis Transaksi : Transaksi Keluar
+Nominal : Rp 11.000
+Merchant : Warkop Satunggal Rasa
+Tanggal : 17 November 2026
+
+[TIDAK DISEDIKAN OLEH USER: sender email, subject, nomor rekening/kantong, nomor referensi, jam, kata-kata lain dalam body email]
+[Label di atas dipilih dari label yang didukung parser Jago (Nominal/Merchant/Tanggal); struktur asli email tidak diberikan user]

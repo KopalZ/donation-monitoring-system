@@ -1,0 +1,11 @@
+[SANITIZED - MILESTONE 3.5.4-C, BASED ON USER-PROVIDED REAL EMAIL EXAMPLE]
+[BUKAN email asli. Tidak ada data sensitif asli. Hanya field yang diberikan user yang diisi.]
+[Field yang tidak diberikan user TIDAK dicantumkan — lihat bagian AKHIR file.]
+
+Bank: BRI (BRImo)
+Keterangan : QRIS Bayar KEDAI MARTEL AGN FOOD
+Nominal : Rp 10.000
+Tanggal : 13 November 2026
+
+[TIDAK DISEDIKAN OLEH USER: sender email, subject, nomor rekening, nomor referensi, jam, kata-kata lain dalam body email]
+[Label di atas dipilih dari label yang didukung parser BRI (Keterangan/Nominal/Tanggal); struktur asli email tidak diberikan user]

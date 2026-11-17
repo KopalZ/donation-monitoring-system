@@ -1,0 +1,15 @@
+[SYNTHETIC]
+Pengirim: noreply@bankmandiri.co.id
+Subjek: Informasi Rekening Mandiri
+
+Kepada Yth. PENGELOLA BEASISWA IKA UPI,
+
+Berikut informasi transaksi pada rekening Bank Mandiri Anda:
+
+Nomor Rekening    : 131-00-1928374-5
+Tanggal           : 11-11-2026 11:11:11 WIB
+Nominal           : IDR 100.000,00
+Uraian / Catatan  : TRANSFER DANA OPERASIONAL
+Nomor Referensi   : MANDIRI-AMBIGU-20261111-0001
+
+Terima kasih telah menggunakan layanan Mandiri.

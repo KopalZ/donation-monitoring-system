@@ -231,8 +231,9 @@ assert(CONFIG.MESSAGE_MODERATION_STATUS.APPROVED === 'APPROVED', 'MESSAGE_MODERA
 
 // 3. Check 4 Existing Columns are 100% Intact
 const txCols = SpreadsheetService.getTableColumns(CONFIG.SHEETS.TRANSACTIONS);
-assert(txCols.length === 12, 'Transactions columns count is exactly 12');
+assert(txCols.length === 13, 'Transactions columns count is exactly 13 (12 legacy + transaction_category)');
 assert(txCols[0] === 'transaction_id' && txCols[11] === 'source_message_id', 'Transactions columns structure preserved');
+assert(txCols[12] === 'transaction_category', 'Transactions has appended transaction_category column');
 
 const bankCols = SpreadsheetService.getTableColumns(CONFIG.SHEETS.BANK_CONFIG);
 assert(bankCols.length === 7, 'Bank Configuration columns count is exactly 7');
@@ -278,7 +279,7 @@ const initRes = SpreadsheetService.setupExtendedDatabase('TEST');
 assert(initRes.success === true, 'setupExtendedDatabase returns success');
 
 const sheetNames = mockSS.getAllSheetNames();
-assert(sheetNames.length === 9, 'Exactly 9 tabs created in Google Sheets', `Got: ${sheetNames.length}`);
+assert(sheetNames.length === 11, 'All 11 tabs created in Google Sheets (including Users and UserRoles)', `Got: ${sheetNames.length}`);
 assert(sheetNames.includes('Transactions'), 'Tab Transactions exists');
 assert(sheetNames.includes('Bank Configuration'), 'Tab Bank Configuration exists');
 assert(sheetNames.includes('Daily Summary'), 'Tab Daily Summary exists');
@@ -288,6 +289,8 @@ assert(sheetNames.includes('Donors'), 'Tab Donors exists');
 assert(sheetNames.includes('Donations'), 'Tab Donations exists');
 assert(sheetNames.includes('Payments'), 'Tab Payments exists');
 assert(sheetNames.includes('AuditLogs'), 'Tab AuditLogs exists');
+assert(sheetNames.includes('Users'), 'Tab Users exists');
+assert(sheetNames.includes('UserRoles'), 'Tab UserRoles exists');
 
 // Verify Initial Seeding of ScholarshipPrograms
 const progSheet = mockSS.getSheetByName(CONFIG.SHEETS.SCHOLARSHIP_PROGRAMS);
@@ -298,7 +301,7 @@ assert(seededP1 && seededP1.code === 'BEASISWA-UKT-2026', 'Program PRG-001 seede
 // Test Idempotency: Running setupExtendedDatabase again should not alter or duplicate
 const reInitRes = SpreadsheetService.setupExtendedDatabase('TEST');
 assert(reInitRes.success === true, 'Re-running setupExtendedDatabase is idempotent and succeeds');
-assert(mockSS.getAllSheetNames().length === 9, 'Tab count remains exactly 9 after idempotent re-run');
+assert(mockSS.getAllSheetNames().length === 11, 'Tab count remains exactly 11 after idempotent re-run');
 assert(progSheet.getLastRow() === 4, 'ScholarshipPrograms rows count not duplicated on re-run');
 
 
