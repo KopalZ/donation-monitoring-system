@@ -3,42 +3,30 @@
  * DONATION MONITORING & TRANSPARENCY SYSTEM
  * Pengelola Beasiswa Ikatan Alumni UPI (IKA UPI)
  * 
- * GmailService.gs - Gmail Polling, Context Detection & Label Management
+ * GmailService.gs - Gmail Polling & Experimental Bank Email Pipeline
+ *
+ * READ-ONLY CONTRACT (Milestone 3.5.4):
+ *   This service NEVER marks messages as read, archives, deletes, or labels
+ *   bank emails. The original mailbox state must remain untouched. Duplicate
+ *   prevention relies on persistent identifiers in the spreadsheet
+ *   (source_message_id in Transactions and Processing Logs).
  * ============================================================================
  */
 
 var GmailService = (function() {
 
   /**
-   * Helper: Ensure required Gmail labels exist for persistent tracking
-   */
-  function getOrCreateLabel(labelName) {
-    var label = GmailApp.getUserLabelByName(labelName);
-    if (!label) {
-      try {
-        label = GmailApp.createLabel(labelName);
-      } catch (e) {
-        Logger.log('Could not create label ' + labelName + ': ' + e.message);
-      }
-    }
-    return label;
-  }
-
-  /**
-   * Main routine to scan and process bank notification emails
-   * Triggered by Time-Driven Trigger
+   * Main routine to scan and process bank notification emails.
+   * Triggered by Time-Driven Trigger. Read-only against Gmail.
    */
   function processBankEmails() {
     Logger.log('Memulai pengecekan email perbankan di Gmail...');
     var env = getConfigProperty(CONFIG.PROP_KEYS.APP_ENV) || CONFIG.DEFAULT_ENV;
 
-    var processedLabel = getOrCreateLabel(CONFIG.GMAIL_LABELS.PROCESSED);
-    var reviewLabel = getOrCreateLabel(CONFIG.GMAIL_LABELS.REVIEW);
-    var nonTxLabel = getOrCreateLabel(CONFIG.GMAIL_LABELS.NON_TRANSACTION);
-    var failedLabel = getOrCreateLabel(CONFIG.GMAIL_LABELS.FAILED);
-
+    // Bounded, sender-domain scoped query (never the whole inbox).
     var query = CONFIG.GMAIL_QUERY;
-    var threads = GmailApp.search(query, 0, 20); // Process up to 20 recent threads per run
+    var maxThreads = CONFIG.GMAIL_MAX_THREADS || 20;
+    var threads = GmailApp.search(query, 0, maxThreads);
 
     var results = {
       threads_checked: threads.length,
@@ -56,23 +44,18 @@ var GmailService = (function() {
 
       for (var j = 0; j < messages.length; j++) {
         var msg = messages[j];
-
-        if (!msg.isUnread()) {
-          continue;
-        }
-
         var msgId = msg.getId();
         var sender = msg.getFrom();
         var subject = msg.getSubject();
         var body = msg.getPlainBody() || msg.getBody();
 
-        Logger.log('Menganalisis pesan: ' + subject + ' dari ' + sender);
+        Logger.log('Menganalisis pesan: ' + maskSensitiveText(subject, 80) + ' dari ' + maskSensitiveText(sender, 80));
 
-        // Check if message ID is already registered in Spreadsheet (Deduplication)
-        if (SpreadsheetService.messageExists(msgId, env)) {
+        // Deduplication: already-saved transaction OR already-logged message.
+        if (SpreadsheetService.messageExists(msgId, env) ||
+            (typeof SpreadsheetService.processingLogExists === 'function' &&
+             SpreadsheetService.processingLogExists(msgId, env))) {
           Logger.log('Pesan sudah pernah diproses sebelumnya (ID: ' + msgId + ')');
-          msg.markRead();
-          if (processedLabel) thread.addLabel(processedLabel);
           results.duplicates++;
           continue;
         }
@@ -87,12 +70,10 @@ var GmailService = (function() {
             classification: CONFIG.EMAIL_CLASSIFICATION.NON_TRANSACTION,
             bank: parsed.bank,
             source_message_id: msgId,
-            subject: subject,
+            subject: maskSensitiveText(subject, 120),
             reason: parsed.reason
           }, CONFIG.TRANSACTION_SOURCE.GMAIL_AUTO, env);
 
-          msg.markRead();
-          if (nonTxLabel) thread.addLabel(nonTxLabel);
           results.ignored_non_tx++;
           continue;
         }
@@ -104,50 +85,30 @@ var GmailService = (function() {
             classification: CONFIG.EMAIL_CLASSIFICATION.TRANSACTION_FAILED,
             bank: parsed.bank,
             source_message_id: msgId,
-            subject: subject,
+            subject: maskSensitiveText(subject, 120),
             reason: parsed.reason
           }, CONFIG.TRANSACTION_SOURCE.GMAIL_AUTO, env);
 
-          msg.markRead();
-          if (failedLabel) thread.addLabel(failedLabel);
           results.failed_tx++;
           continue;
         }
 
-        // Case C: Format unknown or flagged as NEEDS_REVIEW
+        // Case C: Unknown / ambiguous format -> log only, never persist as CREDIT
         if (parsed.classification === CONFIG.EMAIL_CLASSIFICATION.UNRECOGNIZED_FORMAT ||
             parsed.status === CONFIG.VERIFICATION_STATUS.NEEDS_REVIEW) {
-          Logger.log('Format email tidak dikenali atau ambigu. Ditandai NEEDS_REVIEW.');
-          
-          var reviewTx = {
-            transaction_id: 'REV-' + Date.now().toString().slice(-6),
-            bank: parsed.bank || 'UNKNOWN',
-            transaction_date: new Date().toISOString(),
-            received_at: new Date().toISOString(),
-            transaction_type: CONFIG.TRANSACTION_TYPE.CREDIT,
-            amount: parsed.amount || 0,
-            description: 'PERLU REVIEW: ' + subject,
-            account_alias: 'UNKNOWN',
-            source: CONFIG.TRANSACTION_SOURCE.GMAIL_AUTO,
-            verification_status: CONFIG.VERIFICATION_STATUS.NEEDS_REVIEW,
-            processing_status: CONFIG.PROCESSING_STATUS.NEEDS_REVIEW,
-            source_message_id: msgId
-          };
+          Logger.log('Format email tidak dikenali atau ambigu. Dicatat sebagai NEEDS_REVIEW.');
 
-          SpreadsheetService.saveTransaction(reviewTx, env);
           SpreadsheetService.logProcessing({
             environment: env,
             source_message_id: msgId,
             bank_detected: parsed.bank || 'UNKNOWN',
-            subject_sanitized: subject,
+            subject_sanitized: maskSensitiveText(subject, 100),
             email_classification: CONFIG.EMAIL_CLASSIFICATION.UNRECOGNIZED_FORMAT,
             decision_action: CONFIG.LOG_ACTION.FLAGGED_REVIEW,
-            reason: parsed.reason || 'Format struktur pesan belum terdaftar',
+            reason: maskSensitiveText(parsed.reason || 'Format struktur pesan belum terdaftar', 200),
             execution_time_ms: 0
           }, env);
 
-          msg.markRead();
-          if (reviewLabel) thread.addLabel(reviewLabel);
           results.needs_review++;
           continue;
         }
@@ -159,6 +120,7 @@ var GmailService = (function() {
           transaction_date: parsed.transaction_date,
           received_at: new Date().toISOString(),
           transaction_type: parsed.transaction_type,
+          transaction_category: parsed.transaction_category,
           amount: parsed.amount,
           description: parsed.description,
           account_alias: parsed.account_alias,
@@ -170,8 +132,6 @@ var GmailService = (function() {
         var processResult = TransactionService.processTransaction(txPayload, CONFIG.TRANSACTION_SOURCE.GMAIL_AUTO, env);
 
         if (processResult.success) {
-          msg.markRead();
-          if (processedLabel) thread.addLabel(processedLabel);
           if (processResult.duplicate) {
             results.duplicates++;
           } else {
@@ -189,7 +149,6 @@ var GmailService = (function() {
   }
 
   return {
-    processBankEmails: processBankEmails,
-    getOrCreateLabel: getOrCreateLabel
+    processBankEmails: processBankEmails
   };
 })();

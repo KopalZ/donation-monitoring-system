@@ -10,9 +10,51 @@
 var WebhookService = (function() {
 
   /**
-   * Validate webhook authorization header or parameter
+   * Strictest authorization check for internal auth_* actions.
+   * EXCLUSIVELY accepts gateway_secret inside POST JSON body.
+   * Query parameters and URL-based secrets are strictly forbidden for internal actions.
    */
-  function authorizeRequest(e) {
+  function authorizeInternalGatewayRequest(payload) {
+    var configuredSecret = getConfigProperty(CONFIG.PROP_KEYS.WEBHOOK_SECRET_KEY);
+
+    if (!configuredSecret || typeof configuredSecret !== 'string' || configuredSecret.trim() === '') {
+      return {
+        authorized: false,
+        message: 'Unauthorized: WEBHOOK_SECRET_KEY belum dikonfigurasi di backend.'
+      };
+    }
+
+    if (!payload || typeof payload !== 'object') {
+      return {
+        authorized: false,
+        message: 'Unauthorized: Malformed JSON payload atau payload kosong.'
+      };
+    }
+
+    var providedSecret = payload.gateway_secret;
+    if (!providedSecret || typeof providedSecret !== 'string' || providedSecret.trim() === '') {
+      return {
+        authorized: false,
+        message: 'Unauthorized: gateway_secret wajib disertakan di dalam POST JSON body.'
+      };
+    }
+
+    if (providedSecret.trim() === configuredSecret.trim()) {
+      return { authorized: true };
+    }
+
+    return {
+      authorized: false,
+      message: 'Unauthorized: Gateway secret key tidak valid.'
+    };
+  }
+
+  /**
+   * Validate webhook authorization header, body parameter, or query parameter
+   * Milestone 3.2 Update: Prioritizes POST JSON body secret over URL query string
+   * to eliminate credential leakage in server/proxy request logs.
+   */
+  function authorizeRequest(e, payload) {
     var configuredSecret = getConfigProperty(CONFIG.PROP_KEYS.WEBHOOK_SECRET_KEY);
 
     // Fail closed: tanpa secret terkonfigurasi, semua akses ditolak.
@@ -24,12 +66,19 @@ var WebhookService = (function() {
     }
 
     var providedSecret = null;
-    if (e.parameter && (e.parameter.key || e.parameter.secret || e.parameter.api_key)) {
+
+    // 1. Check POST body first (Primary safe mechanism: no secrets in URL)
+    if (payload && typeof payload === 'object') {
+      providedSecret = payload.gateway_secret || payload.secret || payload.api_key;
+    }
+
+    // 2. Check query parameter fallback (for backward compatibility only)
+    if (!providedSecret && e && e.parameter) {
       providedSecret = e.parameter.key || e.parameter.secret || e.parameter.api_key;
     }
 
-    // Try reading from headers if available
-    if (!providedSecret && e.headers) {
+    // 3. Try reading from headers if available in environment
+    if (!providedSecret && e && e.headers) {
       providedSecret = e.headers['x-webhook-secret'] || e.headers['X-Webhook-Secret'] || e.headers['authorization'];
       if (providedSecret && providedSecret.indexOf('Bearer ') === 0) {
         providedSecret = providedSecret.substring(7);
@@ -48,23 +97,12 @@ var WebhookService = (function() {
 
   /**
    * Handle POST /webhook/bank
+   * Milestone 3.5.2: Parses JSON body first so that body-embedded gateway_secret can authorize
+   * without exposing secrets in the URL query string.
    */
   function handleBankWebhook(e) {
-    // 1. Authorize
-    var auth = authorizeRequest(e);
-    if (!auth.authorized) {
-      return {
-        status: 401,
-        body: {
-          success: false,
-          error: 'UNAUTHORIZED',
-          message: auth.message
-        }
-      };
-    }
-
-    // 2. Parse JSON body
-    var payload;
+    // 1. Parse JSON body
+    var payload = {};
     try {
       var rawContent = e.postData ? e.postData.contents : null;
       if (!rawContent) {
@@ -89,8 +127,21 @@ var WebhookService = (function() {
       };
     }
 
-    // 3. Process transaction via TransactionService (Environment server-controlled)
-    var env = getConfigProperty(CONFIG.PROP_KEYS.APP_ENV) || CONFIG.DEFAULT_ENV;
+    // 2. Authorize (Checks POST body gateway_secret first, then headers / query fallback)
+    var auth = authorizeRequest(e, payload);
+    if (!auth.authorized) {
+      return {
+        status: 401,
+        body: {
+          success: false,
+          error: 'UNAUTHORIZED',
+          message: auth.message
+        }
+      };
+    }
+
+    // 3. Process transaction via TransactionService (Environment strictly server-controlled)
+    var env = getConfigProperty(CONFIG.PROP_KEYS.APP_ENV);
     var result = TransactionService.processTransaction(payload, CONFIG.TRANSACTION_SOURCE.WEBHOOK_SIMULATION, env);
 
     if (!result.success) {
@@ -128,7 +179,8 @@ var WebhookService = (function() {
 
   return {
     handleBankWebhook: handleBankWebhook,
-    authorizeRequest: authorizeRequest
+    authorizeRequest: authorizeRequest,
+    authorizeInternalGatewayRequest: authorizeInternalGatewayRequest
   };
 })();
 

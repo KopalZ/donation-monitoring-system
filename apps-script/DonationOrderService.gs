@@ -296,9 +296,14 @@ var DonationOrderService = (function() {
       var compactDate = formatDateCompact(now);
       var randSuffix = Math.floor(1000 + Math.random() * 9000);
       var donationId = 'DON-' + currentMs + '-' + randSuffix;
-      var donationNumber = 'ORD/' + compactDate + '/' + Math.floor(10000 + Math.random() * 90000);
+      var isGateway = (val.payment_method === CONFIG.PAYMENT_METHOD.PAYMENT_GATEWAY);
+      var donationNumber = isGateway
+        ? ('ORD-' + compactDate + '-' + Math.floor(10000 + Math.random() * 90000))
+        : ('ORD/' + compactDate + '/' + Math.floor(10000 + Math.random() * 90000));
       var paymentId = 'PAY-' + currentMs + '-' + randSuffix;
-      var paymentNumber = 'INV/' + compactDate + '/' + Math.floor(10000 + Math.random() * 90000);
+      var paymentNumber = isGateway
+        ? ('INV-' + compactDate + '-' + Math.floor(10000 + Math.random() * 90000))
+        : ('INV/' + compactDate + '/' + Math.floor(10000 + Math.random() * 90000));
       var donorId = 'DNR-' + currentMs + '-' + randSuffix;
 
       // 6. Construct Records (Strict Zero-Trust on User Status / Amounts)

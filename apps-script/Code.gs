@@ -15,9 +15,18 @@ function doGet(e) {
   try {
     e = e || { parameter: {} };
     var action = (e.parameter.action || 'summary').toLowerCase();
-    // Server-controlled environment: defaults to TEST, ignoring arbitrary client override
-    var env = getConfigProperty(CONFIG.PROP_KEYS.APP_ENV) || CONFIG.DEFAULT_ENV;
+    // Server-controlled environment strictly resolved from Script Properties
+    var env = getConfigProperty(CONFIG.PROP_KEYS.APP_ENV);
     var responseData;
+
+    // Strict method gate: internal auth actions must NEVER be accessible via GET
+    if (action.indexOf('auth_') === 0 || action.indexOf('internal_user_') === 0) {
+      return createJsonResponse({
+        success: false,
+        error: 'METHOD_NOT_ALLOWED',
+        message: 'Aksi auth internal hanya dapat diakses melalui metode POST dengan gateway_secret terenkripsi di body.'
+      }, 405);
+    }
 
     switch (action) {
       case 'ping':
@@ -101,7 +110,6 @@ function doGet(e) {
         break;
 
       case 'summary':
-      default:
         var summaryAuth = WebhookService.authorizeRequest(e);
         if (!summaryAuth.authorized) {
           return createJsonResponse({ success: false, error: 'UNAUTHORIZED', message: summaryAuth.message }, 401);
@@ -111,6 +119,18 @@ function doGet(e) {
           data: SpreadsheetService.getDashboardSummary(env)
         };
         break;
+
+      case 'check_payment_status':
+        var statusOrderId = String(e.parameter.order_id || '').trim();
+        var statusRes = MidtransService.checkPaymentStatus(statusOrderId, env);
+        return createJsonResponse(statusRes, statusRes.success ? 200 : 404);
+
+      default:
+        return createJsonResponse({
+          success: false,
+          error: 'NOT_FOUND',
+          message: 'Aksi GET ' + action + ' tidak dikenali atau tidak didukung.'
+        }, 404);
     }
 
     return createJsonResponse(responseData, 200);
@@ -132,16 +152,169 @@ function doGet(e) {
 function doPost(e) {
   try {
     e = e || { parameter: {}, postData: {} };
-    var action = (e.parameter.action || 'webhook').toLowerCase();
+    var payload = {};
+    if (e.postData && e.postData.contents) {
+      try {
+        payload = JSON.parse(e.postData.contents);
+      } catch (parseErr) {
+        payload = {};
+      }
+    }
+
+    // Priority: payload.action (POST JSON body) > e.parameter.action > default 'webhook'
+    var action = String(payload.action || e.parameter.action || 'webhook').toLowerCase();
+    // Server-controlled environment strictly resolved from Script Properties (ignoring arbitrary client override)
+    var env = getConfigProperty(CONFIG.PROP_KEYS.APP_ENV);
+
+    // 0. Internal BFF Authentication Gateway Endpoints (Milestone 3.2)
+    // Server-to-server operations strictly authenticated via gateway_secret in POST body
+    if (action.indexOf('auth_') === 0 || action.indexOf('internal_user_') === 0) {
+      var auth = WebhookService.authorizeInternalGatewayRequest(payload);
+      if (!auth.authorized) {
+        return createJsonResponse({
+          success: false,
+          error: 'UNAUTHORIZED',
+          message: auth.message
+        }, 401);
+      }
+
+      switch (action) {
+        case 'auth_get_user_by_sub':
+          var googleSub = String(payload.google_sub || '').trim();
+          if (!googleSub) {
+            return createJsonResponse({ success: false, error: 'MISSING_GOOGLE_SUB', message: 'Parameter google_sub wajib diisi.' }, 400);
+          }
+          var userBySub = UserService.getUserByGoogleSub(googleSub, env);
+          if (!userBySub) {
+            return createJsonResponse({ success: false, error: 'USER_NOT_FOUND', message: 'Pengguna tidak ditemukan.' }, 404);
+          }
+          return createJsonResponse({ success: true, user: userBySub }, 200);
+
+        case 'auth_get_user_by_id':
+          var userId = String(payload.user_id || '').trim();
+          if (!userId) {
+            return createJsonResponse({ success: false, error: 'MISSING_USER_ID', message: 'Parameter user_id wajib diisi.' }, 400);
+          }
+          var userById = UserService.getUserById(userId, env);
+          if (!userById) {
+            return createJsonResponse({ success: false, error: 'USER_NOT_FOUND', message: 'Pengguna tidak ditemukan.' }, 404);
+          }
+          return createJsonResponse({ success: true, user: userById }, 200);
+
+        case 'auth_get_user_by_email':
+          var email = String(payload.email || '').trim();
+          if (!email) {
+            return createJsonResponse({ success: false, error: 'MISSING_EMAIL', message: 'Parameter email wajib diisi.' }, 400);
+          }
+          var userByEmail = UserService.getUserByEmail(email, env);
+          if (!userByEmail) {
+            return createJsonResponse({ success: false, error: 'USER_NOT_FOUND', message: 'Pengguna tidak ditemukan.' }, 404);
+          }
+          return createJsonResponse({ success: true, user: userByEmail }, 200);
+
+        case 'auth_create_user':
+          var userData = payload.userData || payload;
+          var createRes = UserService.createUser(userData, env);
+          var createStatus = createRes.statusCode || (createRes.success ? 201 : 400);
+          return createJsonResponse(createRes, createStatus);
+
+        case 'auth_update_last_login':
+          var targetUserId = String(payload.user_id || '').trim();
+          if (!targetUserId) {
+            return createJsonResponse({ success: false, error: 'MISSING_USER_ID', message: 'Parameter user_id wajib diisi.' }, 400);
+          }
+          var loginRes = UserService.updateUserLastLogin(targetUserId, env);
+          var loginStatus = loginRes.statusCode || (loginRes.success ? 200 : 400);
+          return createJsonResponse(loginRes, loginStatus);
+
+        case 'auth_get_status':
+          var statusUserId = String(payload.user_id || '').trim();
+          if (!statusUserId) {
+            return createJsonResponse({ success: false, error: 'MISSING_USER_ID', message: 'Parameter user_id wajib diisi.' }, 400);
+          }
+          var statusUser = UserService.getUserById(statusUserId, env);
+          if (!statusUser) {
+            return createJsonResponse({ success: false, error: 'USER_NOT_FOUND', message: 'Pengguna tidak ditemukan.' }, 404);
+          }
+          return createJsonResponse({
+            success: true,
+            user_id: statusUser.user_id,
+            email: statusUser.email,
+            display_name: statusUser.display_name,
+            photo_url: statusUser.photo_url,
+            account_status: statusUser.account_status,
+            token_version: Number(statusUser.token_version) || 1,
+            roles: statusUser.roles || []
+          }, 200);
+
+        case 'auth_get_roles':
+          var rolesUserId = String(payload.user_id || '').trim();
+          if (!rolesUserId) {
+            return createJsonResponse({ success: false, error: 'MISSING_USER_ID', message: 'Parameter user_id wajib diisi.' }, 400);
+          }
+          var activeRoles = UserService.getActiveUserRoles(rolesUserId, env);
+          return createJsonResponse({
+            success: true,
+            user_id: rolesUserId,
+            roles: activeRoles
+          }, 200);
+
+        case 'auth_revoke_session':
+          var revokeUserId = String(payload.user_id || '').trim();
+          if (!revokeUserId) {
+            return createJsonResponse({ success: false, error: 'MISSING_USER_ID', message: 'Parameter user_id wajib diisi.' }, 400);
+          }
+          var revokeReason = String(payload.reason || 'USER_LOGOUT').trim();
+          var revokeRes = UserService.revokeUserSession(revokeUserId, revokeReason, env);
+          var revokeStatus = revokeRes.statusCode || (revokeRes.success ? 200 : 400);
+          return createJsonResponse(revokeRes, revokeStatus);
+
+        default:
+          return createJsonResponse({ success: false, error: 'INVALID_AUTH_ACTION', message: 'Aksi autentikasi internal tidak valid.' }, 400);
+      }
+    }
+
+    // 0b. Internal BFF Gateway Financial Data Access (Milestone 3.5.2)
+    // Supports secure POST-body gateway_secret dispatch, eliminating secrets from URL query strings
+    if (action === 'summary') {
+      var summaryAuth = WebhookService.authorizeInternalGatewayRequest(payload);
+      if (!summaryAuth.authorized) {
+        return createJsonResponse({ success: false, error: 'UNAUTHORIZED', message: summaryAuth.message }, 401);
+      }
+      return createJsonResponse({
+        success: true,
+        data: SpreadsheetService.getDashboardSummary(env)
+      }, 200);
+    }
+
+    if (action === 'transactions') {
+      var txAuth = WebhookService.authorizeInternalGatewayRequest(payload);
+      if (!txAuth.authorized) {
+        return createJsonResponse({ success: false, error: 'UNAUTHORIZED', message: txAuth.message }, 401);
+      }
+      var bankFilter = payload.bank || 'ALL';
+      var statusFilter = payload.status || 'ALL';
+      var limit = parseInt(payload.limit || '100', 10);
+      var txList = SpreadsheetService.getTransactions({
+        bank: bankFilter,
+        status: statusFilter,
+        limit: limit
+      }, env);
+      return createJsonResponse({
+        success: true,
+        count: txList.length,
+        environment: env,
+        data: txList
+      }, 200);
+    }
 
     // 1. Transaction Reconciliation / Verification Status Update
     if (action === 'verify' || action === 'update_status') {
-      var auth = WebhookService.authorizeRequest(e);
+      var auth = WebhookService.authorizeRequest(e, payload);
       if (!auth.authorized) {
         return createJsonResponse({ success: false, error: 'UNAUTHORIZED', message: auth.message }, 401);
       }
 
-      var payload = JSON.parse(e.postData.contents || '{}');
       if (!payload.transaction_id || !payload.new_status) {
         return createJsonResponse({
           success: false,
@@ -156,7 +329,7 @@ function doPost(e) {
 
     // 2. Direct Email Parser Test endpoint (for testing parsing logic without Gmail)
     if (action === 'test_parser') {
-      var testPayload = JSON.parse(e.postData.contents || '{}');
+      var testPayload = payload.sender ? payload : JSON.parse(e.postData.contents || '{}');
       var parsed = BankParsers.parseBankEmail(
         testPayload.sender || '',
         testPayload.subject || '',
@@ -167,14 +340,33 @@ function doPost(e) {
 
     // 3. Create Donation Order & Payment Instruction (Milestone 2.3)
     if (action === 'create_donation') {
-      var env = (e.parameter && e.parameter.env) ? e.parameter.env : (getConfigProperty(CONFIG.PROP_KEYS.APP_ENV) || CONFIG.DEFAULT_ENV);
-      var orderPayload = JSON.parse(e.postData.contents || '{}');
+      var orderPayload = Object.keys(payload).length > 0 ? payload : JSON.parse(e.postData.contents || '{}');
       var orderResult = DonationOrderService.createDonationOrder(orderPayload, env);
       var orderStatus = orderResult.success ? (orderResult.idempotent_replay ? 200 : 201) : (orderResult.statusCode || 400);
       return createJsonResponse(orderResult, orderStatus);
     }
 
-    // 4. Bank Webhook (Default POST action)
+    // 4a. Midtrans Payment Gateway Confirmation (Milestone 3.5.5-B)
+    // Receives validated+mapped notification from midtrans-webhook.js BFF layer.
+    // Requires gateway_secret for internal BFF authentication.
+    if (action === 'confirm_midtrans_payment') {
+      var midtransAuth = WebhookService.authorizeInternalGatewayRequest(payload);
+      if (!midtransAuth.authorized) {
+        return createJsonResponse({ success: false, error: 'UNAUTHORIZED', message: midtransAuth.message }, 401);
+      }
+      var midtransResult = MidtransService.confirmPayment(payload, env);
+      var midtransStatus = midtransResult.success ? 200 : (midtransResult.error === 'ORDER_NOT_FOUND' ? 404 : 400);
+      return createJsonResponse(midtransResult, midtransStatus);
+    }
+
+    // 4b. Check Midtrans/Donation Payment Status
+    if (action === 'check_payment_status') {
+      var checkOrderId = String(payload.order_id || e.parameter.order_id || '').trim();
+      var checkStatusResult = MidtransService.checkPaymentStatus(checkOrderId, env);
+      return createJsonResponse(checkStatusResult, checkStatusResult.success ? 200 : 404);
+    }
+
+    // 4c. Bank Webhook (Default POST action)
     var webhookResult = WebhookService.handleBankWebhook(e);
     return createJsonResponse(webhookResult.body, webhookResult.status);
 
@@ -280,7 +472,7 @@ function testWebhookSimulation() {
  * that email delivery works with the currently configured recipient.
  */
 function sendTestNotificationEmail() {
-  var env = getConfigProperty(CONFIG.PROP_KEYS.APP_ENV) || CONFIG.DEFAULT_ENV;
+  var env = getConfigProperty(CONFIG.PROP_KEYS.APP_ENV);
   var testTx = {
     transaction_id: 'TEST-NOTIF-' + new Date().getTime(),
     bank: 'TEST',
@@ -295,8 +487,40 @@ function sendTestNotificationEmail() {
   };
 
   Logger.log('Environment: ' + env);
-  var result = NotificationService.notifyIncomingDonation(testTx);
+  var result = NotificationService.notifyIncomingDonation(testTx, env);
   Logger.log('Test notification result: ' + JSON.stringify(result));
+  return result;
+}
+
+/**
+ * Experimental Test Function (Milestone 3.5.4): send one MASKED transaction
+ * summary to TEST_NOTIFICATION_EMAIL.
+ *
+ * Safety:
+ * - Not exposed through doGet/doPost; must be run manually from the editor.
+ * - Only sends when APP_ENV is TEST/STAGING AND ENABLE_TEST_EMAIL_NOTIFICATIONS
+ *   is explicitly "true" AND TEST_NOTIFICATION_EMAIL is a single address.
+ * - Does NOT write any transaction to the spreadsheet.
+ */
+function sendExperimentalTestNotification() {
+  var env = getConfigProperty(CONFIG.PROP_KEYS.APP_ENV);
+  var sampleTx = {
+    transaction_id: 'TEST-SUMMARY-' + new Date().getTime(),
+    bank: 'TEST',
+    transaction_date: new Date().toISOString(),
+    received_at: new Date().toISOString(),
+    transaction_type: CONFIG.TRANSACTION_TYPE.CREDIT,
+    transaction_category: CONFIG.TRANSACTION_CATEGORY.DONATION,
+    amount: 1000,
+    description: 'UJI RINGKASAN - bukan donasi nyata - 081234567890 - a@b.com',
+    account_alias: 'TEST-ACCOUNT',
+    source: CONFIG.TRANSACTION_SOURCE.MANUAL_INPUT,
+    verification_status: CONFIG.VERIFICATION_STATUS.UNVERIFIED
+  };
+
+  Logger.log('Environment: ' + env);
+  var result = NotificationService.notifyTestTransactionSummary(sampleTx, env);
+  Logger.log('Experimental test notification result: ' + JSON.stringify(result));
   return result;
 }
 

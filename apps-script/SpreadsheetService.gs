@@ -21,7 +21,10 @@ var SpreadsheetService = (function() {
     'source',
     'verification_status',
     'processing_status',
-    'source_message_id'
+    'source_message_id',
+    // Milestone 3.5.4: appended last so existing column indexes (messageExists
+    // reads column 12) stay stable.
+    'transaction_category'
   ];
 
   var BANK_CONFIG_COLUMNS = [
@@ -146,6 +149,30 @@ var SpreadsheetService = (function() {
     'status'
   ];
 
+  var USER_COLUMNS = [
+    'user_id',
+    'google_sub',
+    'email',
+    'display_name',
+    'photo_url',
+    'account_status',
+    'token_version',
+    'created_at',
+    'updated_at',
+    'last_login_at'
+  ];
+
+  var USER_ROLE_COLUMNS = [
+    'user_role_id',
+    'user_id',
+    'role',
+    'assigned_by',
+    'assigned_at',
+    'status',
+    'created_at',
+    'updated_at'
+  ];
+
   /**
    * Initializes or repairs all four required spreadsheet tabs for the given environment
    */
@@ -246,10 +273,26 @@ var SpreadsheetService = (function() {
     setupSheetHeaders(auditSheet, AUDIT_LOG_COLUMNS, '#374151');
     auditSheet.setFrozenRows(1);
 
-    Logger.log('Setup Extended Database (9 Tabs) berhasil diinisialisasi untuk ' + (env || 'DEFAULT'));
+    // 10. Users Tab (Milestone 3.1)
+    var userSheet = ss.getSheetByName(CONFIG.SHEETS.USERS);
+    if (!userSheet) {
+      userSheet = ss.insertSheet(CONFIG.SHEETS.USERS);
+    }
+    setupSheetHeaders(userSheet, USER_COLUMNS, '#1E3A8A');
+    userSheet.setFrozenRows(1);
+
+    // 11. UserRoles Tab (Milestone 3.1)
+    var roleSheet = ss.getSheetByName(CONFIG.SHEETS.USER_ROLES);
+    if (!roleSheet) {
+      roleSheet = ss.insertSheet(CONFIG.SHEETS.USER_ROLES);
+    }
+    setupSheetHeaders(roleSheet, USER_ROLE_COLUMNS, '#4338CA');
+    roleSheet.setFrozenRows(1);
+
+    Logger.log('Setup Extended Database (11 Tabs) berhasil diinisialisasi untuk ' + (env || 'DEFAULT'));
     return {
       success: true,
-      message: 'Extended database (9 tabs) successfully initialized for ' + (env || 'DEFAULT')
+      message: 'Extended database (11 tabs) successfully initialized for ' + (env || 'DEFAULT')
     };
   }
 
@@ -367,10 +410,10 @@ var SpreadsheetService = (function() {
         entry.environment || env || CONFIG.DEFAULT_ENV,
         entry.source_message_id || '-',
         entry.bank_detected || 'UNKNOWN',
-        (entry.subject_sanitized || '').substring(0, 100),
+        maskSensitiveText(entry.subject_sanitized || '', 100),
         entry.email_classification || CONFIG.EMAIL_CLASSIFICATION.UNRECOGNIZED_FORMAT,
         entry.decision_action || CONFIG.LOG_ACTION.FLAGGED_REVIEW,
-        (entry.reason || '').substring(0, 200),
+        maskSensitiveText(entry.reason || '', 200),
         entry.execution_time_ms || 0
       ];
 
@@ -417,6 +460,25 @@ var SpreadsheetService = (function() {
   }
 
   /**
+   * Check if a source_message_id has already been recorded in Processing Logs.
+   * Used to prevent re-processing non-transaction/failed/unknown emails without
+   * mutating Gmail message state.
+   */
+  function processingLogExists(sourceMessageId, env) {
+    if (!sourceMessageId) return false;
+    var sheet = getTargetSpreadsheet(env).getSheetByName(CONFIG.SHEETS.PROCESSING_LOGS);
+    if (!sheet || sheet.getLastRow() <= 1) return false;
+
+    var msgRange = sheet.getRange(2, 4, sheet.getLastRow() - 1, 1).getValues();
+    for (var i = 0; i < msgRange.length; i++) {
+      if (String(msgRange[i][0]).trim() === String(sourceMessageId).trim()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Save a verified or parsed transaction into the Transactions sheet
    */
   function saveTransaction(tx, env) {
@@ -439,7 +501,8 @@ var SpreadsheetService = (function() {
       tx.source || CONFIG.TRANSACTION_SOURCE.GMAIL_AUTO,
       tx.verification_status || CONFIG.VERIFICATION_STATUS.UNVERIFIED,
       tx.processing_status || CONFIG.PROCESSING_STATUS.PROCESSED,
-      tx.source_message_id || ''
+      tx.source_message_id || '',
+      tx.transaction_category || CONFIG.TRANSACTION_CATEGORY.UNCATEGORIZED
     ];
 
     sheet.appendRow(rowData);
@@ -536,6 +599,19 @@ var SpreadsheetService = (function() {
       var row = data[i];
       if (!row[0]) continue;
 
+      var rawCategory = row[12] ? String(row[12]) : '';
+      var txCategory = normalizeTransactionCategory(rawCategory);
+      if (!txCategory) {
+        // Legacy rows have no category column. Treat non-Gmail rows (manual /
+        // webhook donation intents) as donations; classify Gmail rows instead.
+        if (String(row[8]) !== CONFIG.TRANSACTION_SOURCE.GMAIL_AUTO &&
+            String(row[4]).toUpperCase() === CONFIG.TRANSACTION_TYPE.CREDIT) {
+          txCategory = CONFIG.TRANSACTION_CATEGORY.DONATION;
+        } else {
+          txCategory = classifyTransactionCategory(row[4], row[6], '');
+        }
+      }
+
       var tx = {
         transaction_id: String(row[0]),
         bank: String(row[1]),
@@ -548,7 +624,8 @@ var SpreadsheetService = (function() {
         source: String(row[8]),
         verification_status: String(row[9]),
         processing_status: String(row[10]),
-        source_message_id: String(row[11])
+        source_message_id: String(row[11]),
+        transaction_category: txCategory
       };
 
       if (options.bank && options.bank !== 'ALL') {
@@ -668,6 +745,7 @@ var SpreadsheetService = (function() {
 
     transactions.forEach(function(tx) {
       var isCredit = tx.transaction_type === CONFIG.TRANSACTION_TYPE.CREDIT;
+      var isDonation = isDonationTransaction(tx);
       var amt = Number(tx.amount) || 0;
       var txDate = tx.transaction_date ? tx.transaction_date.split('T')[0] : todayStr;
       var txMonth = txDate.substring(0, 7);
@@ -677,8 +755,13 @@ var SpreadsheetService = (function() {
       }
 
       if (isCredit && tx.verification_status !== CONFIG.VERIFICATION_STATUS.REJECTED) {
-        totalAccumulated += amt;
+        // total_incoming_transactions counts every accepted CREDIT, but donation
+        // totals only count the explicit DONATION category.
         totalIncomingCount++;
+      }
+
+      if (isDonation && tx.verification_status !== CONFIG.VERIFICATION_STATUS.REJECTED) {
+        totalAccumulated += amt;
 
         if (txDate === todayStr) {
           donationsToday += amt;
@@ -751,6 +834,8 @@ var SpreadsheetService = (function() {
     if (tableName === CONFIG.SHEETS.DONATIONS) return DONATION_COLUMNS.slice();
     if (tableName === CONFIG.SHEETS.PAYMENTS) return PAYMENT_COLUMNS.slice();
     if (tableName === CONFIG.SHEETS.AUDIT_LOGS) return AUDIT_LOG_COLUMNS.slice();
+    if (tableName === CONFIG.SHEETS.USERS) return USER_COLUMNS.slice();
+    if (tableName === CONFIG.SHEETS.USER_ROLES) return USER_ROLE_COLUMNS.slice();
     return [];
   }
 
@@ -838,7 +923,7 @@ var SpreadsheetService = (function() {
     return {
       success: true,
       rowNumber: sheet.getLastRow(),
-      id: recordObj.id || recordObj.log_id || recordObj.transaction_id || null
+      id: recordObj.id || recordObj.user_id || recordObj.user_role_id || recordObj.log_id || recordObj.transaction_id || null
     };
   }
 
@@ -1652,6 +1737,7 @@ var SpreadsheetService = (function() {
     logProcessing: logProcessing,
     transactionExists: transactionExists,
     messageExists: messageExists,
+    processingLogExists: processingLogExists,
     getTransactions: getTransactions,
     getBankConfigurations: getBankConfigurations,
     updateTransactionStatus: updateTransactionStatus,
@@ -1685,7 +1771,9 @@ var SpreadsheetService = (function() {
       DONORS: DONOR_COLUMNS,
       DONATIONS: DONATION_COLUMNS,
       PAYMENTS: PAYMENT_COLUMNS,
-      AUDIT_LOGS: AUDIT_LOG_COLUMNS
+      AUDIT_LOGS: AUDIT_LOG_COLUMNS,
+      USERS: USER_COLUMNS,
+      USER_ROLES: USER_ROLE_COLUMNS
     }
   };
 })();

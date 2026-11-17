@@ -129,6 +129,46 @@ var BankParsers = (function() {
   }
 
   /**
+   * Helper: Detect transaction type (CREDIT/DEBIT) with explicit type-line priority.
+   * Returns null when the email is ambiguous; callers MUST NOT default to CREDIT.
+   */
+  function detectTransactionType(body, subject) {
+    var text = String(body || '');
+    var subj = String(subject || '');
+
+    // 1. Explicit type line has highest priority.
+    var typeLine = text.match(/(?:Tipe\s*Transaksi|Jenis\s*Transaksi|Jenis\s*Mutasi|Tipe|Mutasi|Transaksi)\s*[:]\s*([^\r\n]+)/i);
+    if (typeLine) {
+      var v = typeLine[1];
+      var lineCredit = /(\bmasuk\b|\bkredit\b|\bcredit\b|\bcr\b|\binflow\b)/i.test(v);
+      var lineDebit = /(\bkeluar\b|\bdebit\b|\bdebet\b|\bdb\b|\boutflow\b)/i.test(v);
+      if (lineCredit && !lineDebit) return CONFIG.TRANSACTION_TYPE.CREDIT;
+      if (lineDebit && !lineCredit) return CONFIG.TRANSACTION_TYPE.DEBIT;
+      if (lineCredit && lineDebit) return null;
+    }
+
+    // 2. Strong contextual phrases.
+    // "pembayaran diterima" / "bayar masuk" / "menerima pembayaran" describe money
+    // RECEIVED, so they are CREDIT signals and must never trigger the BRI-local
+    // QRIS/bayar DEBIT fallback below.
+    var creditSignal = /(\buang\s+masuk\b|\bdana\s+masuk\b|\btransfer\s+masuk\b|\bkamu\s+menerima\s+uang\b|\bmenerima\s+uang\b|\binflow\b|\bpembayaran\s+(?:diterima|masuk)\b|\bbayar\s+masuk\b|\bmenerima\s+pembayaran\b)/i.test(text) ||
+      /(\buang\s+masuk\b|\bkamu\s+menerima\s+uang\b|\btransfer\s+masuk\b)/i.test(subj);
+    var debitSignal = /(\buang\s+keluar\b|\bdana\s+keluar\b|\btransfer\s+keluar\b|\bkamu\s+mengirim\s+uang\b|\bmengirim\s+uang\b|\boutflow\b)/i.test(text) ||
+      /(\buang\s+keluar\b|\btransfer\s+keluar\b|\btransfer\s+berhasil\b)/i.test(subj);
+
+    if (creditSignal && !debitSignal) return CONFIG.TRANSACTION_TYPE.CREDIT;
+    if (debitSignal && !creditSignal) return CONFIG.TRANSACTION_TYPE.DEBIT;
+
+    // 3. Last resort: explicit CR/DB tokens with word boundaries.
+    var hasCR = /\bcr\b/i.test(text);
+    var hasDB = /\bdb\b/i.test(text);
+    if (hasCR && !hasDB) return CONFIG.TRANSACTION_TYPE.CREDIT;
+    if (hasDB && !hasCR) return CONFIG.TRANSACTION_TYPE.DEBIT;
+
+    return null;
+  }
+
+  /**
    * 1. PARSE BANK JAGO EMAIL
    * Handles Bank Jago incoming/outgoing transfer, pocket notifications & failed transactions
    * Does NOT assume sender address is @jago.com (verified by content structure)
@@ -165,19 +205,16 @@ var BankParsers = (function() {
       };
     }
 
-    // Check 3: Credit vs Debit
-    var isCredit = /(uang\s*masuk|kamu\s*menerima\s*uang|transfer\s*masuk|dana\s*masuk|\bcredit\b|\bcr\b)/i.test(body) ||
-                   /(uang\s*masuk|kamu\s*menerima\s*uang)/i.test(subject);
-    var isDebit = /(uang\s*keluar|kamu\s*mengirim\s*uang|transfer\s*keluar|\bdebit\b|\bdb\b)/i.test(body) ||
-                  /(uang\s*keluar|transfer\s*berhasil)/i.test(subject);
-
-    var typeMatch = body.match(/(?:Tipe\s*Transaksi|Jenis\s*Mutasi|Tipe)\s*[:]\s*([^\r\n]+)/i);
-    if (typeMatch) {
-      if (/masuk|credit|cr/i.test(typeMatch[1])) { isCredit = true; isDebit = false; }
-      else if (/keluar|debit|db/i.test(typeMatch[1])) { isDebit = true; isCredit = false; }
+    // Check 3: Credit vs Debit (explicit type line first; ambiguous => NEEDS_REVIEW)
+    var txType = detectTransactionType(body, subject);
+    if (!txType) {
+      return {
+        classification: CONFIG.EMAIL_CLASSIFICATION.UNRECOGNIZED_FORMAT,
+        bank: 'Bank Jago',
+        status: CONFIG.VERIFICATION_STATUS.NEEDS_REVIEW,
+        reason: 'Tipe mutasi Bank Jago tidak dapat ditentukan (ambigu)'
+      };
     }
-
-    var txType = isDebit ? CONFIG.TRANSACTION_TYPE.DEBIT : CONFIG.TRANSACTION_TYPE.CREDIT;
 
     // Nominal
     var amtMatch = body.match(/(?:Nominal|Jumlah\s*Uang|Jumlah\s*Transfer|Jumlah)\s*[:]\s*([^\r\n]+)/i);
@@ -195,9 +232,17 @@ var BankParsers = (function() {
     var dateMatch = body.match(/(?:Waktu\s*Transaksi|Tanggal\s*(?:&|dan)?\s*Waktu|Tanggal|Waktu)\s*[:]\s*([^\r\n]+)/i);
     var txDate = dateMatch ? parseIndonesianDate(dateMatch[1]) : new Date().toISOString();
 
-    // Notes / Description
-    var descMatch = body.match(/(?:Catatan|Pesan|Keterangan|Berita)\s*[:]\s*([^\r\n]+)/i);
-    var description = descMatch ? descMatch[1].trim() : 'Donasi Bank Jago Beasiswa IKA UPI';
+    // Notes / Description (masked before storage)
+    // Milestone 3.5.4-C: real-style Jago emails name the merchant explicitly.
+    var descMatch = body.match(/(?:Catatan|Pesan|Keterangan|Berita|Merchant)\s*[:]\s*([^\r\n]+)/i);
+    var description = maskSensitiveText(descMatch ? descMatch[1].trim() : 'Transaksi Bank Jago', 200);
+    // A DEBIT that explicitly names a merchant is a purchase, not a transfer out.
+    var isMerchantPurchase = txType === CONFIG.TRANSACTION_TYPE.DEBIT &&
+      /merchant\s*[:]/i.test(body) &&
+      !/donasi|donatur|infaq|infak|zakat|wakaf|sedekah|sumbangan|amal|beasiswa/i.test(description + ' ' + subject);
+    var category = isMerchantPurchase
+      ? CONFIG.TRANSACTION_CATEGORY.PURCHASE
+      : classifyTransactionCategory(txType, description, subject);
 
     // Reference ID
     var refMatch = body.match(/(?:No\.?\s*Referensi|ID\s*Transaksi|Ref\s*ID)\s*[:]\s*([^\r\n]+)/i);
@@ -212,8 +257,7 @@ var BankParsers = (function() {
       };
     }
 
-    var timestampCompact = txDate.replace(/[^0-9]/g, '').substring(0, 14);
-    var txId = refId || ('JAGO-' + timestampCompact + '-' + Math.floor(100 + Math.random() * 900));
+    var txId = refId || buildDeterministicTransactionId('JAGO', txDate, amount, description + '|' + maskedPocket);
 
     return {
       classification: CONFIG.EMAIL_CLASSIFICATION.TRANSACTION_SUCCESS,
@@ -221,11 +265,11 @@ var BankParsers = (function() {
       transaction_id: txId,
       transaction_date: txDate,
       transaction_type: txType,
+      transaction_category: category,
       amount: amount,
       description: description,
       account_alias: maskedPocket,
-      status: CONFIG.VERIFICATION_STATUS.UNVERIFIED,
-      raw_account: rawPocket
+      status: CONFIG.VERIFICATION_STATUS.UNVERIFIED
     };
   }
 
@@ -265,17 +309,23 @@ var BankParsers = (function() {
       };
     }
 
-    // Check 3: Credit vs Debit
-    var isCredit = /(masuk|credit|cr|transfer\s*masuk)/i.test(body);
-    var isDebit = /(keluar|debit|debet|db|transfer\s*keluar)/i.test(body);
-
-    var typeMatch = body.match(/(?:Tipe|Jenis\s*Transaksi|Jenis\s*Mutasi)\s*[:]\s*([^\r\n]+)/i);
-    if (typeMatch) {
-      if (/masuk|credit|cr/i.test(typeMatch[1])) { isCredit = true; isDebit = false; }
-      else if (/keluar|debit|debet|db/i.test(typeMatch[1])) { isDebit = true; isCredit = false; }
+    // Check 3: Credit vs Debit (explicit type line first; ambiguous => NEEDS_REVIEW)
+    var txType = detectTransactionType(body, subject);
+    // Milestone 3.5.4-C (BRI-local): QRIS payment wording ("QRIS Bayar") carries no
+    // explicit debit token, but an outgoing QRIS payment is a DEBIT. detectTransactionType
+    // returned null above, so no conflicting credit signal was present.
+    if (!txType && /(qr\s?is|\bbayar\b|\bpembayaran\b)/i.test(String(body) + ' ' + String(subject)) &&
+        !/(diterima|menerima|masuk|\bkredit\b|\bcredit\b|\binflow\b)/i.test(String(body) + ' ' + String(subject))) {
+      txType = CONFIG.TRANSACTION_TYPE.DEBIT;
     }
-
-    var txType = isDebit ? CONFIG.TRANSACTION_TYPE.DEBIT : CONFIG.TRANSACTION_TYPE.CREDIT;
+    if (!txType) {
+      return {
+        classification: CONFIG.EMAIL_CLASSIFICATION.UNRECOGNIZED_FORMAT,
+        bank: 'BRI',
+        status: CONFIG.VERIFICATION_STATUS.NEEDS_REVIEW,
+        reason: 'Tipe mutasi BRI tidak dapat ditentukan (ambigu)'
+      };
+    }
 
     // Amount
     var amountMatch = body.match(/(?:Nominal|Jumlah)\s*[:]\s*([^\r\n]+)/i);
@@ -289,9 +339,18 @@ var BankParsers = (function() {
     var dateMatch = body.match(/(?:Waktu|Tanggal\s*(?:&|dan)?\s*Waktu|Tanggal)\s*[:]\s*([^\r\n]+)/i);
     var txDate = dateMatch ? parseIndonesianDate(dateMatch[1]) : new Date().toISOString();
 
-    // Description
+    // Description (masked before storage)
     var descMatch = body.match(/Keterangan\s*[:]\s*([^\r\n]+)/i);
-    var description = descMatch ? descMatch[1].trim() : 'Donasi Rekening BRI';
+    var description = maskSensitiveText(descMatch ? descMatch[1].trim() : 'Transaksi BRI', 200);
+    // Milestone 3.5.4-C: DEBIT with explicit QRIS / bayar / merchant payment context
+    // is a PURCHASE, not TRANSFER_OUT and never DONATION.
+    var isPurchasePayment = txType === CONFIG.TRANSACTION_TYPE.DEBIT &&
+      /(qr\s?is|merchant\s*:|\bbayar\b|\bpembayaran\b)/i.test(description + ' ' + String(subject)) &&
+      !/donasi|donatur|infaq|infak|zakat|wakaf|sedekah|sumbangan|amal|beasiswa/i.test(description + ' ' + String(subject));
+    var category = isPurchasePayment
+      ? CONFIG.TRANSACTION_CATEGORY.PURCHASE
+      : classifyTransactionCategory(txType, description, subject);
+    var maskedAcc = maskAccountNumber('BRI', rawAcc);
 
     // Ref number
     var refMatch = body.match(/No\.?\s*Ref(?:erensi)?\s*[:]\s*([^\r\n]+)/i);
@@ -306,8 +365,7 @@ var BankParsers = (function() {
       };
     }
 
-    var timestampCompact = txDate.replace(/[^0-9]/g, '').substring(0, 14);
-    var txId = refId || ('BRI-' + timestampCompact + '-' + Math.floor(100 + Math.random() * 900));
+    var txId = refId || buildDeterministicTransactionId('BRI', txDate, amount, description + '|' + maskedAcc);
 
     return {
       classification: CONFIG.EMAIL_CLASSIFICATION.TRANSACTION_SUCCESS,
@@ -315,11 +373,11 @@ var BankParsers = (function() {
       transaction_id: txId,
       transaction_date: txDate,
       transaction_type: txType,
+      transaction_category: category,
       amount: amount,
       description: description,
-      account_alias: maskAccountNumber('BRI', rawAcc),
-      status: CONFIG.VERIFICATION_STATUS.UNVERIFIED,
-      raw_account: rawAcc
+      account_alias: maskedAcc,
+      status: CONFIG.VERIFICATION_STATUS.UNVERIFIED
     };
   }
 
@@ -345,16 +403,16 @@ var BankParsers = (function() {
       };
     }
 
-    var isCredit = /CR|Dana Masuk|Masuk|Kredit/i.test(body);
-    var isDebit = /DB|Dana Keluar|Debet|Keluar/i.test(body);
-
-    var typeMatch = body.match(/Jenis\s*Transaksi\s*[:]\s*([^\r\n]+)/i);
-    if (typeMatch) {
-      if (/CR|Masuk|Kredit/i.test(typeMatch[1])) { isCredit = true; isDebit = false; }
-      else if (/DB|Keluar|Debet/i.test(typeMatch[1])) { isDebit = true; isCredit = false; }
+    // Credit vs Debit (explicit type line first; ambiguous => NEEDS_REVIEW)
+    var txType = detectTransactionType(body, subject);
+    if (!txType) {
+      return {
+        classification: CONFIG.EMAIL_CLASSIFICATION.UNRECOGNIZED_FORMAT,
+        bank: 'BCA',
+        status: CONFIG.VERIFICATION_STATUS.NEEDS_REVIEW,
+        reason: 'Tipe mutasi BCA tidak dapat ditentukan (ambigu)'
+      };
     }
-
-    var txType = isDebit ? CONFIG.TRANSACTION_TYPE.DEBIT : CONFIG.TRANSACTION_TYPE.CREDIT;
 
     var amountMatch = body.match(/(?:Nominal|Jumlah)\s*[:]\s*([^\r\n]+)/i);
     var amount = amountMatch ? parseIndonesianAmount(amountMatch[1]) : 0;
@@ -366,7 +424,9 @@ var BankParsers = (function() {
     var txDate = dateMatch ? parseIndonesianDate(dateMatch[1]) : new Date().toISOString();
 
     var descMatch = body.match(/(?:Keterangan\s*\/\s*Berita|Berita|Keterangan)\s*[:]\s*([^\r\n]+)/i);
-    var description = descMatch ? descMatch[1].trim() : 'Donasi Rekening BCA';
+    var description = maskSensitiveText(descMatch ? descMatch[1].trim() : 'Transaksi BCA', 200);
+    var category = classifyTransactionCategory(txType, description, subject);
+    var maskedAcc = maskAccountNumber('BCA', rawAcc);
 
     if (amount <= 0) {
       return {
@@ -377,8 +437,7 @@ var BankParsers = (function() {
       };
     }
 
-    var timestampCompact = txDate.replace(/[^0-9]/g, '').substring(0, 14);
-    var txId = 'BCA-' + timestampCompact + '-' + Math.floor(100 + Math.random() * 900);
+    var txId = buildDeterministicTransactionId('BCA', txDate, amount, description + '|' + maskedAcc);
 
     return {
       classification: CONFIG.EMAIL_CLASSIFICATION.TRANSACTION_SUCCESS,
@@ -386,11 +445,11 @@ var BankParsers = (function() {
       transaction_id: txId,
       transaction_date: txDate,
       transaction_type: txType,
+      transaction_category: category,
       amount: amount,
       description: description,
-      account_alias: maskAccountNumber('BCA', rawAcc),
-      status: CONFIG.VERIFICATION_STATUS.UNVERIFIED,
-      raw_account: rawAcc
+      account_alias: maskedAcc,
+      status: CONFIG.VERIFICATION_STATUS.UNVERIFIED
     };
   }
 
@@ -416,16 +475,16 @@ var BankParsers = (function() {
       };
     }
 
-    var isCredit = /Kredit|CR|Dana Masuk|Transfer Masuk/i.test(body);
-    var isDebit = /Debit|Debet|DB|Dana Keluar|Transfer Keluar/i.test(body);
-
-    var typeMatch = body.match(/Tipe\s*Transaksi\s*[:]\s*([^\r\n]+)/i);
-    if (typeMatch) {
-      if (/Kredit|CR/i.test(typeMatch[1])) { isCredit = true; isDebit = false; }
-      else if (/Debit|DB/i.test(typeMatch[1])) { isDebit = true; isCredit = false; }
+    // Credit vs Debit (explicit type line first; ambiguous => NEEDS_REVIEW)
+    var txType = detectTransactionType(body, subject);
+    if (!txType) {
+      return {
+        classification: CONFIG.EMAIL_CLASSIFICATION.UNRECOGNIZED_FORMAT,
+        bank: 'Mandiri',
+        status: CONFIG.VERIFICATION_STATUS.NEEDS_REVIEW,
+        reason: 'Tipe mutasi Mandiri tidak dapat ditentukan (ambigu)'
+      };
     }
-
-    var txType = isDebit ? CONFIG.TRANSACTION_TYPE.DEBIT : CONFIG.TRANSACTION_TYPE.CREDIT;
 
     var amountMatch = body.match(/(?:Nominal|Jumlah)\s*[:]\s*([^\r\n]+)/i);
     var amount = amountMatch ? parseIndonesianAmount(amountMatch[1]) : 0;
@@ -437,7 +496,9 @@ var BankParsers = (function() {
     var txDate = dateMatch ? parseIndonesianDate(dateMatch[1]) : new Date().toISOString();
 
     var descMatch = body.match(/(?:Uraian\s*\/\s*Catatan|Uraian|Keterangan|Catatan)\s*[:]\s*([^\r\n]+)/i);
-    var description = descMatch ? descMatch[1].trim() : 'Donasi Rekening Mandiri';
+    var description = maskSensitiveText(descMatch ? descMatch[1].trim() : 'Transaksi Mandiri', 200);
+    var category = classifyTransactionCategory(txType, description, subject);
+    var maskedAcc = maskAccountNumber('MDR', rawAcc);
 
     var refMatch = body.match(/Nomor\s*Referensi\s*[:]\s*([^\r\n]+)/i);
     var refId = refMatch ? refMatch[1].trim() : null;
@@ -451,8 +512,7 @@ var BankParsers = (function() {
       };
     }
 
-    var timestampCompact = txDate.replace(/[^0-9]/g, '').substring(0, 14);
-    var txId = refId || ('MDR-' + timestampCompact + '-' + Math.floor(100 + Math.random() * 900));
+    var txId = refId || buildDeterministicTransactionId('MDR', txDate, amount, description + '|' + maskedAcc);
 
     return {
       classification: CONFIG.EMAIL_CLASSIFICATION.TRANSACTION_SUCCESS,
@@ -460,11 +520,11 @@ var BankParsers = (function() {
       transaction_id: txId,
       transaction_date: txDate,
       transaction_type: txType,
+      transaction_category: category,
       amount: amount,
       description: description,
-      account_alias: maskAccountNumber('MDR', rawAcc),
-      status: CONFIG.VERIFICATION_STATUS.UNVERIFIED,
-      raw_account: rawAcc
+      account_alias: maskedAcc,
+      status: CONFIG.VERIFICATION_STATUS.UNVERIFIED
     };
   }
 
@@ -490,16 +550,16 @@ var BankParsers = (function() {
       };
     }
 
-    var isCredit = /Transfer Masuk|Kredit|CR/i.test(body);
-    var isDebit = /Transfer Keluar|Debet|DB/i.test(body);
-
-    var typeMatch = body.match(/(?:Jenis\s*Mutasi|Tipe)\s*[:]\s*([^\r\n]+)/i);
-    if (typeMatch) {
-      if (/Masuk|CR|Kredit/i.test(typeMatch[1])) { isCredit = true; isDebit = false; }
-      else if (/Keluar|DB|Debet/i.test(typeMatch[1])) { isDebit = true; isCredit = false; }
+    // Credit vs Debit (explicit type line first; ambiguous => NEEDS_REVIEW)
+    var txType = detectTransactionType(body, subject);
+    if (!txType) {
+      return {
+        classification: CONFIG.EMAIL_CLASSIFICATION.UNRECOGNIZED_FORMAT,
+        bank: 'BNI',
+        status: CONFIG.VERIFICATION_STATUS.NEEDS_REVIEW,
+        reason: 'Tipe mutasi BNI tidak dapat ditentukan (ambigu)'
+      };
     }
-
-    var txType = isDebit ? CONFIG.TRANSACTION_TYPE.DEBIT : CONFIG.TRANSACTION_TYPE.CREDIT;
 
     var amountMatch = body.match(/(?:Jumlah|Nominal)\s*[:]\s*([^\r\n]+)/i);
     var amount = amountMatch ? parseIndonesianAmount(amountMatch[1]) : 0;
@@ -511,7 +571,9 @@ var BankParsers = (function() {
     var txDate = dateMatch ? parseIndonesianDate(dateMatch[1]) : new Date().toISOString();
 
     var descMatch = body.match(/(?:Berita\s*Transaksi|Berita|Keterangan)\s*[:]\s*([^\r\n]+)/i);
-    var description = descMatch ? descMatch[1].trim() : 'Donasi Rekening BNI';
+    var description = maskSensitiveText(descMatch ? descMatch[1].trim() : 'Transaksi BNI', 200);
+    var category = classifyTransactionCategory(txType, description, subject);
+    var maskedAcc = maskAccountNumber('BNI', rawAcc);
 
     var refMatch = body.match(/No\.?\s*Transaksi\s*[:]\s*([^\r\n]+)/i);
     var refId = refMatch ? refMatch[1].trim() : null;
@@ -525,8 +587,7 @@ var BankParsers = (function() {
       };
     }
 
-    var timestampCompact = txDate.replace(/[^0-9]/g, '').substring(0, 14);
-    var txId = refId || ('BNI-' + timestampCompact + '-' + Math.floor(100 + Math.random() * 900));
+    var txId = refId || buildDeterministicTransactionId('BNI', txDate, amount, description + '|' + maskedAcc);
 
     return {
       classification: CONFIG.EMAIL_CLASSIFICATION.TRANSACTION_SUCCESS,
@@ -534,11 +595,11 @@ var BankParsers = (function() {
       transaction_id: txId,
       transaction_date: txDate,
       transaction_type: txType,
+      transaction_category: category,
       amount: amount,
       description: description,
-      account_alias: maskAccountNumber('BNI', rawAcc),
-      status: CONFIG.VERIFICATION_STATUS.UNVERIFIED,
-      raw_account: rawAcc
+      account_alias: maskedAcc,
+      status: CONFIG.VERIFICATION_STATUS.UNVERIFIED
     };
   }
 
@@ -564,16 +625,16 @@ var BankParsers = (function() {
       };
     }
 
-    var isCredit = /Dana Masuk|Inflow|CR|Kredit/i.test(body);
-    var isDebit = /Dana Keluar|Outflow|DB|Debet/i.test(body);
-
-    var typeMatch = body.match(/(?:Mutasi|Transaksi)\s*[:]\s*([^\r\n]+)/i);
-    if (typeMatch) {
-      if (/Masuk|Inflow|CR/i.test(typeMatch[1])) { isCredit = true; isDebit = false; }
-      else if (/Keluar|Outflow|DB/i.test(typeMatch[1])) { isDebit = true; isCredit = false; }
+    // Credit vs Debit (explicit type line first; ambiguous => NEEDS_REVIEW)
+    var txType = detectTransactionType(body, subject);
+    if (!txType) {
+      return {
+        classification: CONFIG.EMAIL_CLASSIFICATION.UNRECOGNIZED_FORMAT,
+        bank: 'BSI',
+        status: CONFIG.VERIFICATION_STATUS.NEEDS_REVIEW,
+        reason: 'Tipe mutasi BSI tidak dapat ditentukan (ambigu)'
+      };
     }
-
-    var txType = isDebit ? CONFIG.TRANSACTION_TYPE.DEBIT : CONFIG.TRANSACTION_TYPE.CREDIT;
 
     var amountMatch = body.match(/(?:Nominal|Jumlah)\s*[:]\s*([^\r\n]+)/i);
     var amount = amountMatch ? parseIndonesianAmount(amountMatch[1]) : 0;
@@ -585,7 +646,9 @@ var BankParsers = (function() {
     var txDate = dateMatch ? parseIndonesianDate(dateMatch[1]) : new Date().toISOString();
 
     var descMatch = body.match(/(?:Berita|Keterangan)\s*[:]\s*([^\r\n]+)/i);
-    var description = descMatch ? descMatch[1].trim() : 'Donasi Rekening BSI';
+    var description = maskSensitiveText(descMatch ? descMatch[1].trim() : 'Transaksi BSI', 200);
+    var category = classifyTransactionCategory(txType, description, subject);
+    var maskedAcc = maskAccountNumber('BSI', rawAcc);
 
     var refMatch = body.match(/No\.?\s*Ref(?:erensi)?\s*[:]\s*([^\r\n]+)/i);
     var refId = refMatch ? refMatch[1].trim() : null;
@@ -599,8 +662,7 @@ var BankParsers = (function() {
       };
     }
 
-    var timestampCompact = txDate.replace(/[^0-9]/g, '').substring(0, 14);
-    var txId = refId || ('BSI-' + timestampCompact + '-' + Math.floor(100 + Math.random() * 900));
+    var txId = refId || buildDeterministicTransactionId('BSI', txDate, amount, description + '|' + maskedAcc);
 
     return {
       classification: CONFIG.EMAIL_CLASSIFICATION.TRANSACTION_SUCCESS,
@@ -608,11 +670,11 @@ var BankParsers = (function() {
       transaction_id: txId,
       transaction_date: txDate,
       transaction_type: txType,
+      transaction_category: category,
       amount: amount,
       description: description,
-      account_alias: maskAccountNumber('BSI', rawAcc),
-      status: CONFIG.VERIFICATION_STATUS.UNVERIFIED,
-      raw_account: rawAcc
+      account_alias: maskedAcc,
+      status: CONFIG.VERIFICATION_STATUS.UNVERIFIED
     };
   }
 
@@ -630,8 +692,10 @@ var BankParsers = (function() {
       return parseJagoEmail(body, subject, sender);
     }
 
-    // 2. BRI detection
-    if (s.indexOf('bri') !== -1 || sub.indexOf('bri') !== -1 || b.indexOf('bank rakyat indonesia') !== -1 || sub.indexOf('brimo') !== -1) {
+    // 2. BRI detection (body check adds BRImo branding; standalone "BRI" word is
+    //    intentionally NOT matched here because other banks' emails may mention
+    //    BRI as a transfer destination and must not be hijacked to the BRI parser)
+    if (s.indexOf('bri') !== -1 || sub.indexOf('bri') !== -1 || b.indexOf('bank rakyat indonesia') !== -1 || sub.indexOf('brimo') !== -1 || b.indexOf('brimo') !== -1) {
       return parseBRIEmail(body, subject, sender);
     }
 

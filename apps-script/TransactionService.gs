@@ -141,12 +141,33 @@ var TransactionService = (function() {
     var normAmount = Math.round(Number(rawTx.amount));
     var normType = (rawTx.transaction_type || CONFIG.TRANSACTION_TYPE.CREDIT).toUpperCase();
 
+    // Description is always masked before persistence/logging.
+    var safeDescription = maskSensitiveText(rawTx.description || 'Transaksi Beasiswa IKA UPI', 200);
+
+    // Category resolution: explicit value wins; otherwise classify from type+text.
+    // An explicitly SUPPLIED but invalid/unrecognized category is treated as
+    // UNCATEGORIZED + NEEDS_REVIEW (never silently re-classified to DONATION).
+    var hasExplicitCategory = rawTx.transaction_category !== undefined &&
+      rawTx.transaction_category !== null &&
+      String(rawTx.transaction_category).trim() !== '';
+    var explicitCategory = normalizeTransactionCategory(rawTx.transaction_category);
+    var invalidExplicitCategory = hasExplicitCategory && explicitCategory === '';
+    var normCategory = explicitCategory || classifyTransactionCategory(normType, safeDescription, rawTx.subject || '');
+
+    if (invalidExplicitCategory) {
+      normCategory = CONFIG.TRANSACTION_CATEGORY.UNCATEGORIZED;
+    } else if (!explicitCategory && normType === CONFIG.TRANSACTION_TYPE.CREDIT &&
+        (source === CONFIG.TRANSACTION_SOURCE.WEBHOOK_SIMULATION ||
+         source === CONFIG.TRANSACTION_SOURCE.MANUAL_INPUT)) {
+      // The manual donation form and webhook simulation are explicit donation
+      // intents, so a CREDIT from those sources defaults to DONATION.
+      normCategory = CONFIG.TRANSACTION_CATEGORY.DONATION;
+    }
+
     // Generate deterministic or safe ID if not present
     var txId = rawTx.transaction_id;
     if (!txId) {
-      var datePart = (rawTx.transaction_date || new Date().toISOString()).replace(/[^0-9]/g, '').substring(0, 14);
-      var prefix = normBank.toUpperCase().replace(/\s+/g, '').substring(0, 4);
-      txId = prefix + '-' + datePart + '-' + Math.floor(100 + Math.random() * 900);
+      txId = buildDeterministicTransactionId(normBank, rawTx.transaction_date, normAmount, safeDescription);
     }
 
     // Deduplication Check 1: By transaction_id
@@ -156,7 +177,7 @@ var TransactionService = (function() {
         environment: env,
         source_message_id: rawTx.source_message_id || '',
         bank_detected: normBank,
-        subject_sanitized: rawTx.description || '',
+        subject_sanitized: safeDescription,
         email_classification: CONFIG.EMAIL_CLASSIFICATION.TRANSACTION_SUCCESS,
         decision_action: CONFIG.LOG_ACTION.DUPLICATE_SKIPPED,
         reason: 'ID transaksi ganda (' + txId + ')',
@@ -179,7 +200,7 @@ var TransactionService = (function() {
         environment: env,
         source_message_id: rawTx.source_message_id,
         bank_detected: normBank,
-        subject_sanitized: rawTx.description || '',
+        subject_sanitized: safeDescription,
         email_classification: CONFIG.EMAIL_CLASSIFICATION.TRANSACTION_SUCCESS,
         decision_action: CONFIG.LOG_ACTION.DUPLICATE_SKIPPED,
         reason: 'ID pesan email ganda (' + rawTx.source_message_id + ')',
@@ -202,11 +223,14 @@ var TransactionService = (function() {
       transaction_date: rawTx.transaction_date || new Date().toISOString(),
       received_at: rawTx.received_at || new Date().toISOString(),
       transaction_type: normType,
+      transaction_category: normCategory,
       amount: normAmount,
-      description: rawTx.description || 'Donasi Beasiswa IKA UPI',
-      account_alias: rawTx.account_alias || (normBank + '-ACCOUNT'),
+      description: safeDescription,
+      account_alias: maskSensitiveText(rawTx.account_alias || (normBank + '-ACCOUNT'), 60),
       source: source,
-      verification_status: rawTx.verification_status || CONFIG.VERIFICATION_STATUS.UNVERIFIED,
+      verification_status: invalidExplicitCategory
+        ? CONFIG.VERIFICATION_STATUS.NEEDS_REVIEW
+        : (rawTx.verification_status || CONFIG.VERIFICATION_STATUS.UNVERIFIED),
       processing_status: CONFIG.PROCESSING_STATUS.PROCESSED,
       source_message_id: rawTx.source_message_id || ''
     };
@@ -219,21 +243,33 @@ var TransactionService = (function() {
       environment: env,
       source_message_id: rawTx.source_message_id || '',
       bank_detected: normBank,
-      subject_sanitized: transaction.description,
+      subject_sanitized: safeDescription,
       email_classification: CONFIG.EMAIL_CLASSIFICATION.TRANSACTION_SUCCESS,
       decision_action: CONFIG.LOG_ACTION.RECORDED,
       reason: 'Transaksi valid berhasil disimpan',
       execution_time_ms: Date.now() - startTime
     }, env);
 
-    // Send management alert only for successfully saved incoming donations (CREDIT).
-    // DEBIT, duplicates, ignored, and failed transactions never reach this point.
-    if (transaction.transaction_type === CONFIG.TRANSACTION_TYPE.CREDIT) {
+    // Operational management alert: only explicit DONATION category, PRODUCTION only
+    // (NotificationService enforces the environment guard fail-closed).
+    // DEBIT, non-donation CREDIT, duplicates, ignored, and failed transactions
+    // never trigger a success notification.
+    if (transaction.transaction_category === CONFIG.TRANSACTION_CATEGORY.DONATION) {
       try {
-        NotificationService.notifyIncomingDonation(transaction);
+        NotificationService.notifyIncomingDonation(transaction, env);
       } catch (notifyErr) {
         Logger.log('Notification error: ' + notifyErr.message);
       }
+    }
+
+    // Experimental opt-in test notification (TEST/STAGING only, default OFF).
+    // Runs only after a successful save; duplicates/failures never reach here.
+    try {
+      if (typeof NotificationService.notifyTestTransactionSummary === 'function') {
+        NotificationService.notifyTestTransactionSummary(transaction, env);
+      }
+    } catch (testNotifyErr) {
+      Logger.log('Test notification error: ' + testNotifyErr.message);
     }
 
     return {
