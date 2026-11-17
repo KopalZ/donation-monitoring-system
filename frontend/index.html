@@ -88,7 +88,7 @@
               <span class="auth-spinner">⏳</span> Memeriksa sesi...
             </div>
             <div id="authUnauthenticated" class="auth-logged-out hidden">
-              <div id="googleSignInBtnContainer"></div>
+              <span class="auth-gate-hint">🔒 Menunggu sesi login…</span>
             </div>
             <div id="authAuthenticated" class="auth-logged-in hidden">
               <div class="user-profile-badge">
@@ -114,6 +114,28 @@
       <!-- Content Body -->
       <main class="content-body">
         
+        <!-- SECTION: LOGIN GATE (first load / logged out) -->
+        <section id="section-login" class="view-section login-gate hidden">
+          <div class="login-gate-card">
+            <div class="login-gate-brand">🎓</div>
+            <h2>Sistem Monitoring Donasi Alumni</h2>
+            <p class="login-gate-subtitle">Pengelola Beasiswa Ikatan Alumni Universitas Pendidikan Indonesia</p>
+            <div class="login-gate-divider"></div>
+            <p class="login-gate-label">Masuk sebagai Pengelola</p>
+            <div id="googleSignInBtnContainer"></div>
+            <div class="login-gate-hint" id="loginGateHint">Gunakan akun Google resmi yang telah ditetapkan role oleh administrator.</div>
+            <div class="login-gate-or">atau</div>
+            <button type="button" class="btn-public-donor" id="btnPublicDonor" onclick="App.enterPublicDonorMode()">
+              💝 Lanjut sebagai Donatur Publik
+            </button>
+            <p class="login-gate-note">
+              Donatur dapat langsung memberikan donasi tanpa login.<br>
+              Akses penuh ke dasbor internal memerlukan akun Google yang telah ditetapkan role (DONOR / TREASURER / EXECUTIVE / ADMIN).
+            </p>
+          </div>
+          <div class="login-gate-footer">🔒 Transparansi Finansial Beasiswa IKA UPI — Akses Terproteksi</div>
+        </section>
+
         <!-- SECTION 1: OVERVIEW & ANALYTICS -->
         <section id="section-overview" class="view-section">
           
@@ -217,6 +239,10 @@
 
         <!-- SECTION: DONATION SIMULATION -->
         <section id="section-donation" class="view-section hidden">
+          <div id="publicDonorBanner" class="public-donor-banner hidden">
+            <span>💝 Anda berdonasi sebagai <strong>Donatur Publik</strong> — tidak diperlukan login.</span>
+            <button type="button" class="btn-outline btn-public-login" onclick="App.exitPublicDonorMode()">🔐 Masuk sebagai Pengelola</button>
+          </div>
           <div class="donation-mode-banner mode-demo" id="donationModeBanner">
             <div class="donation-mode-icon">🧪</div>
             <div>

@@ -10,6 +10,7 @@ const App = (function() {
   let currentTransactions = [];
   let currentSummary = null;
   let activeTab = 'overview'; // 'overview', 'transactions', 'simulator', 'settings'
+  let publicDonorMode = false; // true while an unauthenticated visitor continues as public donor (donation view only)
 
   // Format IDR helper
   function formatIDR(amount) {
@@ -108,6 +109,11 @@ const App = (function() {
       renderAuthUI(state, user, error);
       updateNavVisibility();
 
+      // After a successful login, reload dashboard data for the revealed view
+      if (state === 'authenticated') {
+        refreshDashboard();
+      }
+
       // If user became unauthenticated or role changed, check if activeTab is still allowed
       const isLive = API.getConfig().mode === 'live';
       if (isLive) {
@@ -119,6 +125,10 @@ const App = (function() {
       }
     });
 
+    // Lock the chrome immediately (before session check resolves) so
+    // internal views never flash for unauthenticated visitors.
+    applyAuthGate('loading');
+
     // Initialize Auth session check
     Auth.init().then(() => {
       renderAuthUI(Auth.getState(), Auth.getUser(), null);
@@ -126,6 +136,8 @@ const App = (function() {
       Auth.initGoogleIdentityServices('googleSignInBtnContainer');
     }).catch(err => {
       console.warn('Auth init failed:', err.message);
+      renderAuthUI(Auth.getState(), Auth.getUser(), null);
+      Auth.initGoogleIdentityServices('googleSignInBtnContainer');
     });
   }
 
@@ -142,6 +154,72 @@ const App = (function() {
     }
     tick();
     setInterval(tick, 1000);
+  }
+
+  /**
+   * Authentication Gate
+   * While the user is unauthenticated, the sidebar, topbar and all internal
+   * views are hidden (via body.gate-locked) and only the Login Gate is shown.
+   * Visitors may continue as "Donatur Publik" to reach the donation form only.
+   */
+  function applyAuthGate(state) {
+    const isAuthenticated = state === 'authenticated';
+    const body = document.body;
+    if (body && body.classList && typeof body.classList.add === 'function') {
+      if (isAuthenticated) {
+        body.classList.remove('gate-locked');
+      } else {
+        body.classList.add('gate-locked');
+      }
+    }
+
+    const loginSection = document.getElementById('section-login');
+    const banner = document.getElementById('publicDonorBanner');
+
+    if (isAuthenticated) {
+      publicDonorMode = false;
+      if (loginSection) loginSection.classList.add('hidden');
+      if (banner) banner.classList.add('hidden');
+      const activeSection = document.getElementById(`section-${activeTab}`);
+      if (activeSection) activeSection.classList.remove('hidden');
+      return;
+    }
+
+    // Unauthenticated / loading / error: hide every internal view first
+    const sections = document.querySelectorAll('.view-section');
+    if (sections && sections.length) {
+      for (let i = 0; i < sections.length; i++) {
+        if (sections[i] && sections[i].classList) sections[i].classList.add('hidden');
+      }
+    }
+    const forbiddenSec = document.getElementById('section-forbidden');
+    if (forbiddenSec) forbiddenSec.classList.add('hidden');
+
+    if (publicDonorMode) {
+      const donationSec = document.getElementById('section-donation');
+      if (donationSec) donationSec.classList.remove('hidden');
+      if (banner) banner.classList.remove('hidden');
+      if (loginSection) loginSection.classList.add('hidden');
+    } else {
+      if (banner) banner.classList.add('hidden');
+      if (loginSection) loginSection.classList.remove('hidden');
+    }
+  }
+
+  function showLoginGate() {
+    publicDonorMode = false;
+    applyAuthGate('unauthenticated');
+  }
+
+  function enterPublicDonorMode() {
+    publicDonorMode = true;
+    switchTab('donation');
+    applyAuthGate('unauthenticated');
+    showToast('Mode Donatur Publik — Anda dapat berdonasi tanpa login.', 'info');
+  }
+
+  function exitPublicDonorMode() {
+    showLoginGate();
   }
 
   /**
@@ -169,6 +247,18 @@ const App = (function() {
 
   function switchTab(tabId) {
     const isLive = API.getConfig().mode === 'live';
+
+    // Unauthenticated visitors may only open the public donation view;
+    // everything else returns to the Login Gate.
+    const loggedOut = typeof Auth !== 'undefined' && Auth.getState() !== 'authenticated';
+    if (loggedOut) {
+      if (tabId === 'donation') {
+        publicDonorMode = true;
+      } else {
+        showLoginGate();
+        return;
+      }
+    }
 
     // Enforce RBAC in LIVE mode
     if (isLive && typeof Auth !== 'undefined') {
@@ -231,6 +321,12 @@ const App = (function() {
    * Display 403 Forbidden Access Denied View
    */
   function showForbiddenView(requiredPermission, featureName) {
+    // Unauthenticated visitors must never see internal 403 content;
+    // they belong on the Login Gate.
+    if (typeof Auth !== 'undefined' && Auth.getState() !== 'authenticated') {
+      showLoginGate();
+      return;
+    }
     document.querySelectorAll('.view-section').forEach(sec => sec.classList.add('hidden'));
     const forbiddenSec = document.getElementById('section-forbidden');
     if (forbiddenSec) {
@@ -303,6 +399,7 @@ const App = (function() {
       unauthEl.classList.add('hidden');
       authEl.classList.add('hidden');
       if (errorEl) errorEl.classList.add('hidden');
+      applyAuthGate(state);
       return;
     }
 
@@ -336,6 +433,7 @@ const App = (function() {
         avatarFallback.classList.remove('hidden');
         if (avatarImg) avatarImg.classList.add('hidden');
       }
+      applyAuthGate(state);
     } else {
       // unauthenticated or error
       authEl.classList.add('hidden');
@@ -347,6 +445,7 @@ const App = (function() {
       } else if (errorEl) {
         errorEl.classList.add('hidden');
       }
+      applyAuthGate(state);
     }
   }
 
@@ -356,7 +455,7 @@ const App = (function() {
   async function handleLogout() {
     if (typeof Auth === 'undefined') return;
 
-    const logoutBtn = document.getElementById('btnAuthLogout');
+    const logoutBtn = document.getElementById('btnLogout') || document.getElementById('btnAuthLogout');
     if (logoutBtn) {
       logoutBtn.disabled = true;
       logoutBtn.textContent = 'Keluar...';
@@ -366,7 +465,11 @@ const App = (function() {
       const res = await Auth.logout();
       if (res && res.success) {
         showToast('Berhasil keluar dari sistem.', 'success');
-        switchTab('donation');
+        // Re-render the Google Sign-In button on the gate and return to it
+        if (typeof Auth.initGoogleIdentityServices === 'function') {
+          Auth.initGoogleIdentityServices('googleSignInBtnContainer');
+        }
+        showLoginGate();
       } else {
         const msg = (res && res.message) ? res.message : 'Pencabutan sesi di server gagal.';
         showToast(`Logout gagal: ${msg}`, 'error');
@@ -386,6 +489,11 @@ const App = (function() {
    */
   async function refreshDashboard() {
     const isLive = API.getConfig().mode === 'live';
+
+    // Never fetch internal executive data for an unauthenticated visitor
+    if (typeof Auth !== 'undefined' && Auth.getState() !== 'authenticated') {
+      return;
+    }
 
     // In LIVE mode, verify permission before fetching internal summary
     if (isLive && typeof Auth !== 'undefined' && !Auth.hasPermission('VIEW_FINANCIAL_SUMMARY')) {
@@ -1055,6 +1163,9 @@ const App = (function() {
     handleLogout,
     navigateToAllowedTab,
     renderAuthUI,
+    enterPublicDonorMode,
+    exitPublicDonorMode,
+    showLoginGate,
     updateNavVisibility,
     showForbiddenView,
     getActiveTab: () => activeTab

@@ -364,17 +364,27 @@ const Auth = (function() {
 
   /**
    * Initialize Auth System on App Load
+   * Google Client ID is resolved from (in priority order):
+   *   1. window.GOOGLE_CLIENT_ID
+   *   2. <meta name="google-signin-client_id">
+   *   3. Runtime config from GET /api/auth/config (preferred for production;
+   *      no manual meta tag or hardcoded client id required)
    */
   async function init() {
     const existing = getGoogleClientId();
-    if (existing === GOOGLE_CLIENT_ID_PLACEHOLDER || existing.includes('YOUR_GOOGLE_CLIENT_ID')) {
-      const remoteClientId = await fetchAuthConfig();
-      if (remoteClientId) {
-        initGoogleIdentityServices();
+    const isPlaceholder = !existing ||
+      existing === GOOGLE_CLIENT_ID_PLACEHOLDER ||
+      existing.includes('YOUR_GOOGLE_CLIENT_ID');
+    if (isPlaceholder) {
+      try {
+        await fetchAuthConfig();
+      } catch (e) {
+        // fetchAuthConfig already handles its own errors; keep init resilient
       }
-    } else {
-      initGoogleIdentityServices();
     }
+    // Always render (GIS button when a client id is available, otherwise the
+    // configuration notice) so the Login Gate is never left blank.
+    initGoogleIdentityServices();
     const sessionRes = await checkSession();
     return sessionRes;
   }

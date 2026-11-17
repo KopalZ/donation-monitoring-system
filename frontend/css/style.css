@@ -330,6 +330,193 @@ body {
   display: none !important;
 }
 
+/* Global hidden utility (auth widget, gates, banners) */
+.hidden {
+  display: none !important;
+}
+
+/* ============================================
+ * Auth Login Gate (Milestone 3.5.5)
+ * Full-screen, centered entry screen shown while
+ * the user is unauthenticated. Sidebar/topbar are
+ * hidden through the body.gate-locked class.
+ * ============================================ */
+body.gate-locked {
+  background: linear-gradient(160deg, #0B2545 0%, #123B63 55%, #0B2545 100%);
+}
+
+body.gate-locked .sidebar,
+body.gate-locked .topbar {
+  display: none !important;
+}
+
+body.gate-locked .main-wrapper {
+  margin-left: 0;
+}
+
+body.gate-locked .content-body {
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+}
+
+.login-gate {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 16px;
+  min-height: 100vh;
+}
+
+.login-gate-card {
+  width: 100%;
+  max-width: 460px;
+  background: var(--bg-surface);
+  border-radius: 20px;
+  box-shadow: 0 30px 60px rgba(0, 0, 0, 0.35);
+  padding: 44px 40px 36px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.login-gate-brand {
+  width: 72px;
+  height: 72px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, var(--primary) 0%, #002D62 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 34px;
+  box-shadow: 0 8px 20px rgba(0, 82, 156, 0.4);
+  margin-bottom: 10px;
+}
+
+.login-gate-card h2 {
+  font-size: 21px;
+  font-weight: 700;
+  color: var(--text-main);
+  margin: 0;
+}
+
+.login-gate-subtitle {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin: 4px 0 6px;
+  line-height: 1.5;
+}
+
+.login-gate-divider {
+  width: 64px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--primary);
+  opacity: 0.35;
+  margin: 2px 0 18px;
+}
+
+.login-gate-label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--text-light);
+  margin-bottom: 10px;
+}
+
+.auth-gate-hint {
+  font-size: 12px;
+  color: var(--text-light);
+}
+
+.login-gate-hint {
+  font-size: 12px;
+  color: var(--text-light);
+  margin-top: 12px;
+  min-height: 16px;
+}
+
+.login-gate-or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin: 18px 0 12px;
+  color: var(--text-light);
+  font-size: 12px;
+}
+
+.login-gate-or::before,
+.login-gate-or::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border-color);
+}
+
+.btn-public-donor {
+  width: 100%;
+  padding: 13px 18px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--secondary);
+  background: var(--secondary-light);
+  color: var(--secondary-hover);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.btn-public-donor:hover {
+  background: #D1FAE5;
+  border-color: var(--secondary-hover);
+}
+
+.login-gate-note {
+  font-size: 11px;
+  color: var(--text-light);
+  line-height: 1.6;
+  margin-top: 18px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 14px;
+}
+
+.login-gate-footer {
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.45);
+  text-align: center;
+  padding: 12px 16px 20px;
+  letter-spacing: 0.4px;
+}
+
+/* Public donor banner (visible only in public donor mode) */
+.public-donor-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  background: var(--secondary-light);
+  border: 1px solid #A7F3D0;
+  border-radius: var(--radius-md);
+  padding: 12px 16px;
+  margin-bottom: 18px;
+  font-size: 13px;
+  color: var(--text-main);
+}
+
+.public-donor-banner .btn-outline.btn-public-login {
+  flex-shrink: 0;
+  width: auto;
+  white-space: nowrap;
+}
+
 /* KPI Cards Grid */
 .kpi-grid {
   display: grid;
