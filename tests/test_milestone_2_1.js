@@ -229,11 +229,12 @@ assert(CONFIG.PAYMENT_STATUS.SUCCESS === 'SUCCESS', 'PAYMENT_STATUS.SUCCESS exis
 assert(CONFIG.UNIQUE_CODE.RETENTION_DAYS === 30, 'UNIQUE_CODE.RETENTION_DAYS configured to 30 days');
 assert(CONFIG.MESSAGE_MODERATION_STATUS.APPROVED === 'APPROVED', 'MESSAGE_MODERATION_STATUS.APPROVED exists');
 
-// 3. Check 4 Existing Columns are 100% Intact
+// 3. Check 4 Existing Columns are 100% Intact (+ matched_payment_id appended at col 14)
 const txCols = SpreadsheetService.getTableColumns(CONFIG.SHEETS.TRANSACTIONS);
-assert(txCols.length === 13, 'Transactions columns count is exactly 13 (12 legacy + transaction_category)');
+assert(txCols.length === 14, 'Transactions columns count is 14 (12 legacy + transaction_category + matched_payment_id)');
 assert(txCols[0] === 'transaction_id' && txCols[11] === 'source_message_id', 'Transactions columns structure preserved');
 assert(txCols[12] === 'transaction_category', 'Transactions has appended transaction_category column');
+assert(txCols[13] === 'matched_payment_id', 'Transactions has appended matched_payment_id column');
 
 const bankCols = SpreadsheetService.getTableColumns(CONFIG.SHEETS.BANK_CONFIG);
 assert(bankCols.length === 7, 'Bank Configuration columns count is exactly 7');

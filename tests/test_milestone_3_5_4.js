@@ -78,7 +78,7 @@ function parseFixture(file, sender, subject) {
 
 const jagoCredit = parseFixture('jago_credit_synthetic.txt', 'notifikasi@bankjago.id', 'Kamu menerima uang');
 assert(jagoCredit.transaction_type === 'CREDIT', 'Jago CREDIT: type is CREDIT');
-assert(jagoCredit.transaction_category === 'DONATION', 'Jago CREDIT with donation keyword -> DONATION');
+assert(jagoCredit.transaction_category === 'TRANSFER_IN', 'Jago CREDIT with donation keyword stays TRANSFER_IN until reconciled');
 
 const jagoDebit = parseFixture('jago_debit_synthetic.txt', 'notifikasi@bankjago.id', 'Transfer berhasil');
 assert(jagoDebit.transaction_type === 'DEBIT', 'Jago DEBIT: type is DEBIT');
@@ -86,7 +86,7 @@ assert(jagoDebit.transaction_category === 'TRANSFER_OUT', 'Jago DEBIT without pu
 
 const briCredit = parseFixture('bri_credit_synthetic.txt', 'brimo@bri.co.id', 'Notifikasi Transaksi BRImo');
 assert(briCredit.transaction_type === 'CREDIT', 'BRI CREDIT: type is CREDIT');
-assert(briCredit.transaction_category === 'DONATION', 'BRI CREDIT donation keyword -> DONATION');
+assert(briCredit.transaction_category === 'TRANSFER_IN', 'BRI CREDIT donation keyword stays TRANSFER_IN until reconciled');
 
 const briDebit = parseFixture('bri_debit_synthetic.txt', 'brimo@bri.co.id', 'Notifikasi Transaksi BRImo');
 assert(briDebit.transaction_type === 'DEBIT', 'BRI DEBIT: type is DEBIT');
@@ -94,7 +94,7 @@ assert(briDebit.transaction_category === 'TRANSFER_OUT', 'BRI DEBIT -> TRANSFER_
 
 const bcaCredit = parseFixture('bca_credit_synthetic.txt', 'e-rate@bca.co.id', 'Transaksi Rekening Tabungan BCA');
 assert(bcaCredit.transaction_type === 'CREDIT', 'BCA CREDIT: type is CREDIT');
-assert(bcaCredit.transaction_category === 'DONATION', 'BCA CREDIT donation keyword -> DONATION');
+assert(bcaCredit.transaction_category === 'TRANSFER_IN', 'BCA CREDIT donation keyword stays TRANSFER_IN until reconciled');
 
 const bcaDebit = parseFixture('bca_debit_synthetic.txt', 'e-rate@bca.co.id', 'Transaksi Rekening Tabungan BCA');
 assert(bcaDebit.transaction_type === 'DEBIT', 'BCA DEBIT: type is DEBIT');
@@ -102,7 +102,7 @@ assert(bcaDebit.transaction_category === 'TRANSFER_OUT', 'BCA DEBIT -> TRANSFER_
 
 const mandiriCredit = parseFixture('mandiri_credit_synthetic.txt', 'noreply@bankmandiri.co.id', 'Pemberitahuan Transaksi');
 assert(mandiriCredit.transaction_type === 'CREDIT', 'Mandiri CREDIT: type is CREDIT');
-assert(mandiriCredit.transaction_category === 'DONATION', 'Mandiri CREDIT infaq keyword -> DONATION');
+assert(mandiriCredit.transaction_category === 'TRANSFER_IN', 'Mandiri CREDIT infaq keyword stays TRANSFER_IN until reconciled');
 
 const mandiriDebit = parseFixture('mandiri_debit_synthetic.txt', 'noreply@bankmandiri.co.id', 'Pemberitahuan Transaksi');
 assert(mandiriDebit.transaction_type === 'DEBIT', 'Mandiri DEBIT: type is DEBIT');
@@ -118,7 +118,7 @@ assert(bniDebit.transaction_category === 'PURCHASE', 'BNI DEBIT pembayaran keywo
 
 const bsiCredit = parseFixture('bsi_credit_synthetic.txt', 'notifikasi@bsi.co.id', 'Notifikasi Transaksi');
 assert(bsiCredit.transaction_type === 'CREDIT', 'BSI CREDIT: type is CREDIT');
-assert(bsiCredit.transaction_category === 'DONATION', 'BSI CREDIT wakaf keyword -> DONATION');
+assert(bsiCredit.transaction_category === 'TRANSFER_IN', 'BSI CREDIT wakaf keyword stays TRANSFER_IN until reconciled');
 
 const bsiDebit = parseFixture('bsi_debit_synthetic.txt', 'notifikasi@bsi.co.id', 'Notifikasi Transaksi');
 assert(bsiDebit.transaction_type === 'DEBIT', 'BSI DEBIT: type is DEBIT');
@@ -136,7 +136,7 @@ const transferInParsed = BankParsers.parseBankEmail('e-rate@bca.co.id', 'Transak
 assert(transferInParsed.transaction_type === 'CREDIT', 'CREDIT without donation keyword stays CREDIT');
 assert(transferInParsed.transaction_category === 'TRANSFER_IN', 'CREDIT without donation keyword -> TRANSFER_IN (not DONATION)');
 
-assert(parserSandbox.classifyTransactionCategory('CREDIT', 'DONASI BEASISWA', '') === 'DONATION', 'Classifier: explicit donation keyword -> DONATION');
+assert(parserSandbox.classifyTransactionCategory('CREDIT', 'DONASI BEASISWA', '') === 'TRANSFER_IN', 'Classifier: donation keyword does NOT auto-classify CREDIT as DONATION');
 assert(parserSandbox.classifyTransactionCategory('CREDIT', 'TRANSFER MASUK', '') === 'TRANSFER_IN', 'Classifier: plain credit -> TRANSFER_IN');
 assert(parserSandbox.classifyTransactionCategory('DEBIT', 'BELANJA ATK', '') === 'PURCHASE', 'Classifier: debit purchase -> PURCHASE');
 assert(parserSandbox.classifyTransactionCategory('DEBIT', 'TRANSFER KELUAR', '') === 'TRANSFER_OUT', 'Classifier: debit transfer -> TRANSFER_OUT');
@@ -365,17 +365,17 @@ const donationPayload = {
   amount: 500000,
   description: 'DONASI ALUMNI 081234567890',
   transaction_date: '2026-11-12T08:00:00+07:00',
-  source_message_id: 'GMSG-1'
+  source_message_id: 'MID-MSG-1'
 };
-const firstSave = txService.processTransaction(donationPayload, 'GMAIL_AUTO', 'TEST');
+const firstSave = txService.processTransaction(donationPayload, 'MIDTRANS_WEBHOOK', 'TEST');
 assert(firstSave.success === true && !firstSave.duplicate, 'First donation transaction is saved');
 assert(txSandbox.store.transactions.length === 1, 'Donation transaction persisted once');
-assert(txSandbox.store.transactions[0].transaction_category === 'DONATION', 'Persisted transaction keeps DONATION category');
+assert(txSandbox.store.transactions[0].transaction_category === 'DONATION', 'Confirmed gateway DONATION keeps DONATION category');
 assert(!txSandbox.store.transactions[0].description.includes('081234567890'), 'Persisted description is masked');
 assert(txSandbox.notif.operational === 1, 'DONATION triggers operational notification call');
 assert(txSandbox.notif.test === 1, 'Successful save triggers opt-in test notification call');
 
-const duplicateSave = txService.processTransaction(donationPayload, 'GMAIL_AUTO', 'TEST');
+const duplicateSave = txService.processTransaction(donationPayload, 'MIDTRANS_WEBHOOK', 'TEST');
 assert(duplicateSave.duplicate === true, 'Same source_message_id is detected as duplicate');
 assert(txSandbox.store.transactions.length === 1, 'Duplicate is not persisted twice');
 assert(txSandbox.notif.operational === 1, 'Duplicate does NOT trigger operational notification');
@@ -389,7 +389,7 @@ const transferInSave = txService.processTransaction({
   transaction_date: '2026-11-12T09:00:00+07:00',
   source_message_id: 'GMSG-2'
 }, 'GMAIL_AUTO', 'TEST');
-assert(transferInSave.transaction.transaction_category === 'TRANSFER_IN', 'Gmail CREDIT without donation keyword -> TRANSFER_IN');
+assert(transferInSave.transaction.transaction_category === 'TRANSFER_IN', 'Gmail CREDIT without order -> TRANSFER_IN');
 assert(txSandbox.notif.operational === 1, 'Non-donation CREDIT does NOT trigger operational donation alert');
 assert(txSandbox.notif.test === 2, 'Non-donation CREDIT still sends a masked test summary after save');
 

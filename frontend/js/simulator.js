@@ -11,7 +11,7 @@ const Simulator = (function() {
       transaction_id: "JAGO-SIM-" + Math.floor(1000 + Math.random() * 9000),
       transaction_type: "CREDIT",
       amount: 500000,
-      description: "DONASI ALUMNI ILKOM VIA BANK JAGO (UJI NYATA)",
+      description: "DONASI BANTUAN PENDIDIKAN VIA BANK JAGO (SIMULASI)",
       transaction_date: new Date().toISOString()
     },
     bri_300k: {
@@ -19,7 +19,7 @@ const Simulator = (function() {
       transaction_id: "BRI-SIM-" + Math.floor(1000 + Math.random() * 9000),
       transaction_type: "CREDIT",
       amount: 300000,
-      description: "DONASI RUTIN BULANAN IKA UPI DARI HENDRA (BRI)",
+      description: "DONASI RUTIN BANTUAN PENDIDIKAN DARI HENDRA (BRI)",
       transaction_date: new Date().toISOString()
     },
     bca_500k: {
@@ -27,7 +27,7 @@ const Simulator = (function() {
       transaction_id: "BCA-SIM-" + Math.floor(1000 + Math.random() * 9000),
       transaction_type: "CREDIT",
       amount: 500000,
-      description: "DONASI ALUMNI ILKOM UPI ANGKATAN 2018",
+      description: "DONASI DANA PENDIDIKAN KOMUNITAS PEDULI",
       transaction_date: new Date().toISOString()
     },
     mandiri_1250k: {
@@ -43,7 +43,7 @@ const Simulator = (function() {
       transaction_id: "BNI-SIM-" + Math.floor(1000 + Math.random() * 9000),
       transaction_type: "CREDIT",
       amount: 750000,
-      description: "BANTUAN UKT MAHASISWA UPI TINGKAT AKHIR",
+      description: "BANTUAN UKT PELAJAR & MAHASISWA TINGKAT AKHIR",
       transaction_date: new Date().toISOString()
     },
     bsi_2000k: {
@@ -85,17 +85,17 @@ const Simulator = (function() {
     bca_credit: {
       sender: "e-rate@bca.co.id",
       subject: "Transaksi Rekening Tabungan BCA",
-      body: `Yth. Pengelola Beasiswa IKA UPI,
+      body: `Yth. Pengelola Donasi Pendidikan,
 
 Terima kasih telah menggunakan fasilitas e-Banking BCA.
 Berikut rincian transaksi rekening Anda:
 
 Nomor Rekening      : 1480-992-881
-Nama Rekening       : PENGELOLA BEASISWA IKA UPI
+Nama Rekening       : PENGELOLA DONASI PENDIDIKAN
 Tanggal & Waktu     : 10/11/2026 14:25:10 WIB
 Jenis Transaksi     : CR (Dana Masuk)
 Nominal             : Rp 500.000,00
-Keterangan / Berita : DONASI ALUMNI ILKOM ANGKATAN 2018
+Keterangan / Berita : DONASI BANTUAN PENDIDIKAN KOMUNITAS
 Saldo Akhir         : Rp 45.500.000,00
 
 PT Bank Central Asia Tbk`
@@ -103,7 +103,7 @@ PT Bank Central Asia Tbk`
     mandiri_credit: {
       sender: "noreply@bankmandiri.co.id",
       subject: "Pemberitahuan Transaksi Rekening Mandiri",
-      body: `Kepada Yth. PENGELOLA BEASISWA IKA UPI,
+      body: `Kepada Yth. PENGELOLA DONASI PENDIDIKAN,
 
 Pemberitahuan transaksi pada rekening Bank Mandiri Anda:
 
@@ -124,45 +124,45 @@ Terima kasih telah menggunakan layanan Mandiri.`
 Kami informasikan adanya transaksi pada rekening BNI Anda dengan rincian sbb:
 
 No. Rekening     : 023-8819-201
-Nama             : PENGELOLA BEASISWA IKA UPI
+Nama             : PENGELOLA DONASI PENDIDIKAN
 Tgl/Jam          : 10 Nov 2026 16:45:00 WIB
 Jenis Mutasi     : Transfer Masuk (CR)
 Jumlah           : Rp 750.000,00
-Berita Transaksi : BANTUAN BIAYA KULIAH MAHASISWA UPI
+Berita Transaksi : BANTUAN BIAYA PENDIDIKAN PELAJAR
 No. Transaksi    : BNI-20261110-0921
 
 PT Bank Negara Indonesia (Persero) Tbk.`
     },
     jago_credit: {
       sender: "notifikasi@bankjago.id",
-      subject: "Kamu menerima uang Rp 500.000 dari ALUMNI ILKOM UPI",
+      subject: "Kamu menerima uang Rp 500.000 dari KOMUNITAS PEDULI",
       body: `[SYNTHETIC]
-Hai Pengelola Beasiswa IKA UPI,
+Hai Pengelola Donasi Pendidikan,
 
 Kabar baik! Ada uang masuk ke Kantong Utama kamu:
 
 Jumlah Uang      : Rp 500.000
-Dari             : ALUMNI ILKOM UPI 2018
+Dari             : KOMUNITAS PEDULI PENDIDIKAN
 Kantong Tujuan   : Kantong Utama (1021-9920-881)
 Waktu Transaksi  : 10/11/2026 14:15:00 WIB
-Catatan          : Donasi Beasiswa Alumni Periode November
+Catatan          : Donasi Beasiswa Pendidikan Periode November
 No. Referensi    : JAGO-TRX-20261110-8841
 
 PT Bank Jago Tbk berizin dan diawasi oleh OJK.`
     },
     jago_debit: {
       sender: "notifikasi@bankjago.id",
-      subject: "Transfer ke Universitas Pendidikan Indonesia berhasil",
+      subject: "Transfer penyaluran bantuan pendidikan berhasil",
       body: `[SYNTHETIC]
-Hai Pengelola Beasiswa IKA UPI,
+Hai Pengelola Donasi Pendidikan,
 
 Transfer uang kamu telah berhasil diproses:
 
 Tipe Transaksi   : Uang Keluar (Debit)
 Jumlah Uang      : Rp 1.500.000
-Dari Kantong     : Kantong Beasiswa (1021-9920-881)
+Dari Kantong     : Kantong Pendidikan (1021-9920-881)
 Waktu Transaksi  : 10/11/2026 10:30:00 WIB
-Catatan          : Penyaluran Bantuan SPP Mahasiswa Semester 5
+Catatan          : Penyaluran Bantuan SPP Pelajar Semester 5
 ID Transaksi     : JAGO-OUT-20261110-1030
 
 PT Bank Jago Tbk`
@@ -171,7 +171,7 @@ PT Bank Jago Tbk`
       sender: "notifikasi@bankjago.id",
       subject: "Transaksi gagal diproses",
       body: `[SYNTHETIC]
-Hai Pengelola Beasiswa IKA UPI,
+Hai Pengelola Donasi Pendidikan,
 
 Status Transaksi : Gagal
 Jumlah           : Rp 500.000
@@ -185,7 +185,7 @@ PT Bank Jago Tbk`
       sender: "brimo@bri.co.id",
       subject: "Notifikasi Transaksi BRImo",
       body: `[SYNTHETIC]
-Halo Pengelola Beasiswa IKA UPI,
+Halo Pengelola Donasi Pendidikan,
 
 Transaksi rekening BRI Anda telah berhasil:
 
@@ -193,7 +193,7 @@ No. Rekening : 0012-01-098765-50-2
 Waktu        : 10/11/2026 17:30:15 WIB
 Tipe         : Transaksi Masuk (Credit)
 Nominal      : Rp 300.000,00
-Keterangan   : DONASI BULANAN BEASISWA IKA UPI DARI HENDRA
+Keterangan   : DONASI BULANAN BANTUAN PENDIDIKAN DARI HENDRA
 No. Ref      : BRI-8829102931
 
 Bank BRI melayani dengan setulus hati.`
@@ -202,7 +202,7 @@ Bank BRI melayani dengan setulus hati.`
       sender: "brimo@bri.co.id",
       subject: "Transaksi gagal diproses",
       body: `[SYNTHETIC]
-Halo Pengelola Beasiswa IKA UPI,
+Halo Pengelola Donasi Pendidikan,
 
 Status Transaksi : Gagal
 Jenis Mutasi     : Transfer
@@ -216,7 +216,7 @@ Bank BRI melayani dengan setulus hati.`
       sender: "notifikasi@bsi.co.id",
       subject: "Notifikasi Transaksi BSI Mobile",
       body: `Assalamu'alaikum Wr. Wb.
-Yth. PENGELOLA BEASISWA IKA UPI,
+Yth. PENGELOLA DONASI PENDIDIKAN,
 
 Transaksi rekening BSI Anda telah berhasil diproses:
 
@@ -224,7 +224,7 @@ No. Rekening : 7192837465
 Waktu        : 10/11/2026 18:05:00 WIB
 Mutasi       : Dana Masuk / Inflow (CR)
 Nominal      : Rp 2.000.000,00
-Berita       : WAKAF TUNAI DAN BEASISWA ALUMNI UPI
+Berita       : WAKAF TUNAI DAN BANTUAN PENDIDIKAN
 No. Ref      : BSI-TRX-20261110-3321
 
 Wassalamu'alaikum Wr. Wb.
@@ -233,15 +233,15 @@ PT Bank Syariah Indonesia Tbk`
     bca_debit: {
       sender: "e-rate@bca.co.id",
       subject: "Transaksi Rekening Tabungan BCA (Debit)",
-      body: `Yth. Pengelola Beasiswa IKA UPI,
+      body: `Yth. Pengelola Donasi Pendidikan,
 
 Berikut rincian transaksi rekening Anda:
 Nomor Rekening      : 1480-992-881
-Nama Rekening       : PENGELOLA BEASISWA IKA UPI
+Nama Rekening       : PENGELOLA DONASI PENDIDIKAN
 Tanggal & Waktu     : 10/11/2026 11:00:00 WIB
 Jenis Transaksi     : DB (Dana Keluar)
 Nominal             : Rp 1.500.000,00
-Keterangan / Berita : PENYALURAN BEASISWA SEMESTER 5 MAHASISWA B
+Keterangan / Berita : PENYALURAN BANTUAN PENDIDIKAN PENERIMA B
 Saldo Akhir         : Rp 44.000.000,00
 
 PT Bank Central Asia Tbk`

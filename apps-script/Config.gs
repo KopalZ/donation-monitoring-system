@@ -61,7 +61,9 @@ var CONFIG = {
     FLAGGED_REVIEW: 'FLAGGED_REVIEW', // Masuk antrean peninjauan manual
     IGNORED: 'IGNORED',             // Diabaikan (non-transaksi / promo / login alert)
     REJECTED: 'REJECTED',           // Ditolak (transaksi gagal / tidak valid)
-    DUPLICATE_SKIPPED: 'DUPLICATE_SKIPPED' // Ditolak karena duplikasi
+    DUPLICATE_SKIPPED: 'DUPLICATE_SKIPPED', // Ditolak karena duplikasi
+    ERROR_RETRYABLE: 'ERROR_RETRYABLE', // Kesalahan sementara pemrosesan pesan (dapat dicoba ulang)
+    STORAGE_FAILURE: 'STORAGE_FAILURE'  // Kegagalan penulisan persisten (database/log storage error)
   },
 
   // Supported Banks (6 Banks: BRI, Bank Jago, BCA, Mandiri, BNI, BSI)
@@ -202,12 +204,25 @@ var CONFIG = {
     PAYMENT_GATEWAY: 'PAYMENT_GATEWAY'
   },
 
+  // Supported Payment Gateway Channels
+  PAYMENT_GATEWAY_CHANNELS: {
+    MIDTRANS: 'MIDTRANS'
+  },
+
   // Reconciliation Decision Tiers
   RECONCILIATION_DECISION: {
     NONE: 'NONE',
     AUTO_MATCHED: 'AUTO_MATCHED',
     AMBIGUOUS: 'AMBIGUOUS',
     MANUAL_RESOLVED: 'MANUAL_RESOLVED'
+  },
+
+  // Reconciliation Evaluation Classifications (Sprint 3.3.3.1 - Non-mutating)
+  RECONCILIATION_EVALUATION: {
+    NO_MATCH: 'NO_MATCH',
+    AMBIGUOUS: 'AMBIGUOUS',
+    NEEDS_REVIEW: 'NEEDS_REVIEW',
+    MATCH_CANDIDATE: 'MATCH_CANDIDATE'
   },
 
   // Message Doa Moderation & Privacy Control (Ketentuan 4)
@@ -222,6 +237,8 @@ var CONFIG = {
     CREATE_DONATION: 'CREATE_DONATION',
     UPDATE_PAYMENT_STATUS: 'UPDATE_PAYMENT_STATUS',
     VERIFY_TRANSACTION: 'VERIFY_TRANSACTION',
+    MANUAL_RECONCILIATION_MATCH: 'MANUAL_RECONCILIATION_MATCH',
+    MANUAL_RECONCILIATION_REJECT: 'MANUAL_RECONCILIATION_REJECT',
     CANCEL_DONATION: 'CANCEL_DONATION',
     CREATE_PROGRAM: 'CREATE_PROGRAM',
     UPDATE_PROGRAM: 'UPDATE_PROGRAM',
@@ -298,7 +315,62 @@ var CONFIG = {
     // Midtrans payment gateway credentials (Milestone 3.5.5-B). Stored in Script Properties.
     MIDTRANS_SERVER_KEY: 'MIDTRANS_SERVER_KEY',
     MIDTRANS_CLIENT_KEY: 'MIDTRANS_CLIENT_KEY',
-    MIDTRANS_ENV: 'MIDTRANS_ENV'  // 'sandbox' or 'production'
+    MIDTRANS_ENV: 'MIDTRANS_ENV',  // 'sandbox' or 'production'
+    // Official bank transfer destination accounts JSON (fail-closed when unset)
+    BANK_TRANSFER_ACCOUNTS: 'BANK_TRANSFER_ACCOUNTS',
+    GMAIL_CHECKPOINT_MS: 'GMAIL_LAST_CHECKPOINT_MS',
+    // Sprint 2.1.3 Gmail API Migration Persistent State Keys
+    GMAIL_COMMITTED_HISTORY_ID: 'GMAIL_COMMITTED_HISTORY_ID',
+    GMAIL_LAST_SUCCESSFUL_SYNC_TIMESTAMP: 'GMAIL_LAST_SUCCESSFUL_SYNC_TIMESTAMP',
+    GMAIL_SYNC_PHASE: 'GMAIL_SYNC_PHASE',
+    GMAIL_RECOVERY_STATUS: 'GMAIL_RECOVERY_STATUS',
+    GMAIL_PAGE_TOKEN: 'GMAIL_PAGE_TOKEN',
+    GMAIL_PAGE_TOKEN_PHASE: 'GMAIL_PAGE_TOKEN_PHASE',
+    GMAIL_PAGE_TOKEN_ANCHOR: 'GMAIL_PAGE_TOKEN_ANCHOR',
+    GMAIL_INITIAL_ANCHOR_HISTORY_ID: 'GMAIL_INITIAL_ANCHOR_HISTORY_ID',
+    GMAIL_RECOVERY_ANCHOR_HISTORY_ID: 'GMAIL_RECOVERY_ANCHOR_HISTORY_ID',
+    GMAIL_RECOVERY_START_MS: 'GMAIL_RECOVERY_START_MS',
+    GMAIL_RECOVERY_ANCHOR_MS: 'GMAIL_RECOVERY_ANCHOR_MS'
+  },
+
+  // Gmail Ingestion Reliability Configurations (Sprint 2.1 & 2.1.3 API v1)
+  GMAIL_INGESTION: {
+    LOCK_TIMEOUT_MS: 15000,              // 15 detik batas tunggu acquire ScriptLock
+    MAX_EXECUTION_MS: 240000,            // 4 menit batas aman eksekusi time-budget (Apps Script max 6 min)
+    PAGE_SIZE: 20,                       // Ukuran batch pagination per search page (legacy / fallback)
+    BATCH_CAP: 100,                      // Batas kapasitas maksimum thread per sub-window sebelum partisi
+    MAX_TOTAL_THREADS: 100,              // Maksimum total thread yang diperiksa dalam 1 kali run
+    RECOVERY_OVERLAP_MS: 2 * 60 * 60 * 1000, // 2 jam recovery overlap window
+    INITIAL_LOOKBACK_MS: 30 * 24 * 60 * 60 * 1000, // 30 hari default initial lookback jika belum ada checkpoint
+    MAX_RECOVERY_LOOKBACK_DAYS: 180,     // 180 hari batas maksimum operasional lookback recovery
+    MAX_HISTORY_RESULTS: 500,            // Batas per halaman history.list
+    MAX_MESSAGE_RESULTS: 100,            // Batas per halaman messages.list
+    MAX_RETRY_ATTEMPTS: 3,               // Batas retry sebelum karantina FLAGGED_REVIEW
+    BASE_QUERY: '-in:trash -in:spam (from:jago.com OR from:bankjago.id OR from:bri.co.id OR from:bca.co.id OR from:klikbca.com OR from:bankmandiri.co.id OR from:bni.co.id OR from:bankbsi.co.id OR from:bsi.co.id)',
+    SYNC_PHASE: {
+      INITIAL_SCAN: 'INITIAL_SCAN',
+      INITIAL_CATCHUP: 'INITIAL_CATCHUP',
+      INCREMENTAL_SYNC: 'INCREMENTAL_SYNC',
+      RECOVERY_SCAN: 'RECOVERY_SCAN',
+      RECOVERY_CATCHUP: 'RECOVERY_CATCHUP'
+    },
+    RECOVERY_STATUS: {
+      NORMAL: 'NORMAL',
+      IN_RECOVERY: 'IN_RECOVERY',
+      GAP_DETECTED: 'GAP_DETECTED'
+    },
+    RESULT_STATUS: {
+      RECORDED: 'RECORDED',
+      IGNORED: 'IGNORED',
+      REJECTED: 'REJECTED',
+      FLAGGED_REVIEW: 'FLAGGED_REVIEW',
+      ERROR_RETRYABLE: 'ERROR_RETRYABLE',
+      STORAGE_FAILURE: 'STORAGE_FAILURE'
+    },
+    ALLOWED_SENDER_DOMAINS: [
+      'jago.com', 'bankjago.id', 'bri.co.id', 'bca.co.id', 'klikbca.com',
+      'bankmandiri.co.id', 'bni.co.id', 'bankbsi.co.id', 'bsi.co.id'
+    ]
   },
 
   // Default values if ScriptProperties are not yet set
@@ -314,9 +386,101 @@ var CONFIG = {
     // Midtrans: no defaults — all values must be explicitly configured in Script Properties.
     MIDTRANS_SERVER_KEY: '',
     MIDTRANS_CLIENT_KEY: '',
-    MIDTRANS_ENV: 'sandbox'
+    MIDTRANS_ENV: 'sandbox',
+    BANK_TRANSFER_ACCOUNTS: '',
+    GMAIL_CHECKPOINT_MS: ''
   }
 };
+
+/**
+ * Resolve an officially configured, active destination account for MANUAL_BANK_TRANSFER.
+ * Fail-closed: metadata flags such as CONFIG.BANKS[code].hasRealAccount never grant
+ * transfer availability; a real non-placeholder account_number and account_holder
+ * with enabled === true must exist in BANK_TRANSFER_ACCOUNTS Script Property.
+ */
+function getConfiguredBankTransferAccount(channelCode) {
+  var code = String(channelCode || '').trim().toUpperCase();
+  if (!code || !CONFIG.BANKS || !CONFIG.BANKS[code]) {
+    return null;
+  }
+
+  var rawConfig = getConfigProperty(CONFIG.PROP_KEYS.BANK_TRANSFER_ACCOUNTS);
+  if (!rawConfig) {
+    return null;
+  }
+
+  var parsed = null;
+  try {
+    parsed = JSON.parse(rawConfig);
+  } catch (err) {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    return null;
+  }
+
+  var entry = null;
+  if (Array.isArray(parsed)) {
+    for (var i = 0; i < parsed.length; i++) {
+      var item = parsed[i];
+      if (item && String(item.channel_code || item.bank_code || item.code || '').trim().toUpperCase() === code) {
+        entry = item;
+        break;
+      }
+    }
+  } else {
+    entry = parsed[code] || null;
+  }
+
+  if (!entry || typeof entry !== 'object') {
+    return null;
+  }
+
+  var isEnabled = (entry.enabled === true || String(entry.enabled).trim().toUpperCase() === 'TRUE');
+  if (!isEnabled) {
+    return null;
+  }
+
+  var accountNumber = String(entry.account_number || '').trim();
+  var accountHolder = String(entry.account_holder || '').trim();
+  if (!accountNumber || !accountHolder) {
+    return null;
+  }
+
+  var upperAcct = accountNumber.toUpperCase();
+  if (upperAcct.indexOf('CHANGE_ME') !== -1 ||
+      upperAcct.indexOf('CONTOH') !== -1 ||
+      upperAcct.indexOf('DUMMY') !== -1 ||
+      upperAcct.indexOf('EXAMPLE') !== -1 ||
+      upperAcct.indexOf('XXXX') !== -1) {
+    return null;
+  }
+
+  return {
+    channel_code: code,
+    bank_name: CONFIG.BANKS[code].name || code,
+    account_number: accountNumber,
+    account_holder: accountHolder,
+    enabled: true
+  };
+}
+
+/**
+ * List all officially configured, active destination accounts for MANUAL_BANK_TRANSFER.
+ * Fail-closed: returns [] when BANK_TRANSFER_ACCOUNTS is empty or invalid.
+ */
+function listConfiguredBankTransferAccounts() {
+  var list = [];
+  if (!CONFIG.BANKS) return list;
+  for (var code in CONFIG.BANKS) {
+    if (!Object.prototype.hasOwnProperty.call(CONFIG.BANKS, code)) continue;
+    var acc = getConfiguredBankTransferAccount(code);
+    if (acc) {
+      list.push(acc);
+    }
+  }
+  return list;
+}
 
 /**
  * Helper to fetch config value from ScriptProperties or fallback
@@ -324,7 +488,7 @@ var CONFIG = {
 function getConfigProperty(key) {
   try {
     var props = PropertiesService.getScriptProperties();
-    var val = props.getProperty(key);
+    var val = props ? props.getProperty(key) : null;
     if (val !== null && val !== undefined && val.trim() !== '') {
       return val.trim();
     }
@@ -332,6 +496,22 @@ function getConfigProperty(key) {
     Logger.log('Warning: Could not read ScriptProperties: ' + err.message);
   }
   return CONFIG.DEFAULTS[key] || '';
+}
+
+/**
+ * Helper to write config value to ScriptProperties
+ */
+function setConfigProperty(key, value) {
+  try {
+    var props = PropertiesService.getScriptProperties();
+    if (props && typeof props.setProperty === 'function') {
+      props.setProperty(key, String(value));
+      return true;
+    }
+  } catch (err) {
+    Logger.log('Warning: Could not set ScriptProperties: ' + err.message);
+  }
+  return false;
 }
 
 /**
@@ -490,22 +670,22 @@ function normalizeTransactionCategory(value) {
 
 /**
  * Classify a transaction category from type + masked description/subject.
- * CREDIT is only DONATION when donation-related keywords are explicitly present.
+ * Sprint 3.3.3.5: GMAIL_AUTO / plain CREDIT must NEVER become DONATION from keyword heuristics.
+ * CREDIT stays TRANSFER_IN until validated payment reconciliation confirms a donation.
+ * DEBIT never becomes DONATION.
  */
 function classifyTransactionCategory(transactionType, description, subject) {
   var type = String(transactionType || '').toUpperCase();
   var text = String(description || '') + ' ' + String(subject || '');
 
-  var donationRe = /\b(donasi|donatur|infaq|infak|zakat|wakaf|sedekah|sumbangan|amal|beasiswa)\b/i;
   var purchaseRe = /\b(belanja|pembayaran|payment|merchant|tagihan|purchase|checkout)\b/i;
 
   if (type === CONFIG.TRANSACTION_TYPE.CREDIT) {
-    return donationRe.test(text)
-      ? CONFIG.TRANSACTION_CATEGORY.DONATION
-      : CONFIG.TRANSACTION_CATEGORY.TRANSFER_IN;
+    return CONFIG.TRANSACTION_CATEGORY.TRANSFER_IN;
   }
   if (type === CONFIG.TRANSACTION_TYPE.DEBIT) {
-    return purchaseRe.test(text)
+    var hasDonationWord = /\b(donasi|donatur|infaq|infak|zakat|wakaf|sedekah|sumbangan|amal|beasiswa)\b/i.test(text);
+    return (!hasDonationWord && purchaseRe.test(text))
       ? CONFIG.TRANSACTION_CATEGORY.PURCHASE
       : CONFIG.TRANSACTION_CATEGORY.TRANSFER_OUT;
   }

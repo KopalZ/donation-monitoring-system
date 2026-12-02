@@ -76,6 +76,12 @@ mockDatabase.programs['PRG-001'] = {
   title: 'Bantuan UKT Mahasiswa Dhuafa 2026',
   is_active: 'TRUE'
 };
+mockDatabase.programs['PRG-INACTIVE'] = {
+  id: 'PRG-INACTIVE',
+  code: 'NONAKTIF-2026',
+  title: 'Program Sudah Ditutup',
+  is_active: 'FALSE'
+};
 
 const appsScriptSandbox = {
   console: console,
@@ -156,10 +162,16 @@ appsScriptSandbox.SpreadsheetService = {
   },
   findRecordByIndex: function(sheetName, colIndex, value, env) {
     if (sheetName === 'Donations') {
-      return Object.values(mockDatabase.donations).find(r => r.idempotency_key === value || r.id === value) || null;
+      if (colIndex === 3) return Object.values(mockDatabase.donations).find(r => r.idempotency_key === value) || null;
+      if (colIndex === 1) return Object.values(mockDatabase.donations).find(r => r.id === value) || null;
+      return null;
     }
     if (sheetName === 'Payments') {
-      return Object.values(mockDatabase.payments).find(r => r.payment_number === value || r.id === value) || null;
+      if (colIndex === 2) return Object.values(mockDatabase.payments).find(r => r.donation_id === value) || null;
+      if (colIndex === 3) return Object.values(mockDatabase.payments).find(r => r.payment_number === value) || null;
+      if (colIndex === 4) return Object.values(mockDatabase.payments).find(r => r.idempotency_key === value) || null;
+      if (colIndex === 1) return Object.values(mockDatabase.payments).find(r => r.id === value) || null;
+      return null;
     }
     return null;
   },
@@ -249,6 +261,7 @@ appsScriptSandbox.SpreadsheetService = {
 
 loadGs('NotificationService.gs');
 loadGs('TransactionService.gs');
+loadGs('ProgramService.gs');
 loadGs('DonationOrderService.gs');
 loadGs('MidtransService.gs');
 loadGs('WebhookService.gs');
@@ -338,13 +351,85 @@ const webhookHandler = midtransWebhookModule.createHandler({
     }, {});
     assert(res1.statusCode === 400, 'Test 1.1: Missing donor name returns 400');
 
-    // Test 1.2: Amount below minimum (10.000)
+    // Test 1.2: Amount below minimum (10.000) & boundary 10.000
     const res2 = await snapHandler({
       httpMethod: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ donor_name: 'Ahmad', amount: 5000 })
+      body: JSON.stringify({ donor_name: 'Ahmad', amount: 9999, program_id: 'PRG-001' })
     }, {});
-    assert(res2.statusCode === 400, 'Test 1.2: Amount below Rp 10.000 returns 400');
+    assert(res2.statusCode === 400, 'Test 1.2: Amount Rp 9.999 (< Rp 10.000) returns 400');
+
+    // Test 1.2b: Missing, inactive, and unknown program_id rejected with 400 (no silent PRG-001 fallback)
+    const snapSource = fs.readFileSync(path.join(__dirname, '..', 'netlify', 'functions', 'midtrans-snap.js'), 'utf8');
+    assert(!snapSource.includes("'PRG-001'") && !snapSource.includes('"PRG-001"'),
+      'Test 1.2b: midtrans-snap.js has no silent PRG-001 fallback');
+
+    const resMissingProg = await snapHandler({
+      httpMethod: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ donor_name: 'Ahmad', amount: 10000 })
+    }, {});
+    assert(resMissingProg.statusCode === 400, 'Test 1.2c: Missing program_id returns 400');
+
+    const resUnknownProg = await snapHandler({
+      httpMethod: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ donor_name: 'Ahmad', amount: 10000, program_id: 'PRG-UNKNOWN' })
+    }, {});
+    assert(resUnknownProg.statusCode === 400, 'Test 1.2d: Unknown program_id returns 400');
+
+    const resInactiveProg = await snapHandler({
+      httpMethod: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ donor_name: 'Ahmad', amount: 10000, program_id: 'PRG-INACTIVE' })
+    }, {});
+    assert(resInactiveProg.statusCode === 400, 'Test 1.2e: Inactive program_id returns 400');
+
+    // Test 1.2f: Anonymous donation + Rp 10.000 minimum accepted + PII hidden on public serialization
+    const resAnon = await snapHandler({
+      httpMethod: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        donor_name: 'Nama Rahasia Pribadi',
+        donor_email: 'rahasia@pribadi.id',
+        donor_phone: '081234567890',
+        is_anonymous: true,
+        amount: 10000,
+        program_id: 'PRG-001',
+        idempotency_key: 'idem-anon-10k-test-001'
+      })
+    }, {});
+    assert(resAnon.statusCode === 201, 'Test 1.2f: Minimum Rp 10.000 + is_anonymous=true returns 201');
+    const anonOrderData = JSON.parse(resAnon.body);
+    assert(anonOrderData.data.donation.is_anonymous === true, 'Test 1.2g: Donation stores is_anonymous=true');
+    const serializedAnon = appsScriptSandbox.ProgramService.serializeRecentDonors(
+      [{ ...anonOrderData.data.donation, status: 'PAID', actual_received_amount: anonOrderData.gross_amount }],
+      { [anonOrderData.data.donation.donor_id]: mockDatabase.donors[anonOrderData.data.donation.donor_id] }
+    );
+    assert(serializedAnon.length === 1 && serializedAnon[0].display_name === 'Anonim',
+      'Test 1.2h: Public serialization exposes display_name "Anonim"');
+    assert(!JSON.stringify(serializedAnon).includes('Nama Rahasia') &&
+      !JSON.stringify(serializedAnon).includes('rahasia@pribadi.id') &&
+      !JSON.stringify(serializedAnon).includes('081234567890'),
+      'Test 1.2i: Public recent_donors leaks zero PII for anonymous donation');
+
+    // Retry with same idempotency_key replays existing order without creating duplicate
+    const resAnonReplay = await snapHandler({
+      httpMethod: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        donor_name: 'Nama Rahasia Pribadi',
+        donor_email: 'rahasia@pribadi.id',
+        donor_phone: '081234567890',
+        is_anonymous: true,
+        amount: 10000,
+        program_id: 'PRG-001',
+        idempotency_key: 'idem-anon-10k-test-001'
+      })
+    }, {});
+    const anonReplayData = JSON.parse(resAnonReplay.body);
+    assert(anonReplayData.success === true && anonReplayData.order_id === anonOrderData.order_id,
+      'Test 1.2j: Retry with identical idempotency_key returns same order_id without duplicate');
 
     // Test 1.3: Successful Order Creation
     const orderPayload = {

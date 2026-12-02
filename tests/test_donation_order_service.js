@@ -207,6 +207,7 @@ loadGs('SpreadsheetService.gs');
 loadGs('WebhookService.gs');
 loadGs('ProgramService.gs');
 loadGs('DonationOrderService.gs');
+loadGs('MidtransService.gs');
 loadGs('Code.gs');
 
 const CONFIG = sandbox.CONFIG;
@@ -239,6 +240,8 @@ const orderValid = DonationOrderService.createDonationOrder({
   is_anonymous: false,
   message_doa: 'Semoga beasiswa ini membawa berkah untuk adik-adik mahasiswa.',
   is_message_public: true,
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-test-order-001'
 }, 'TEST', BASE_TIME);
 
@@ -316,6 +319,8 @@ const orderAnon = DonationOrderService.createDonationOrder({
   amount: 50000,
   donor_name: 'Donatur Rahasia',
   is_anonymous: true,
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-test-order-006'
 }, 'TEST', BASE_TIME);
 assert(orderAnon.success === true && orderAnon.data.donation.is_anonymous === true && orderAnon.data.donation.donor_id !== '',
@@ -383,6 +388,8 @@ const orderReplay = DonationOrderService.createDonationOrder({
   is_anonymous: false,
   message_doa: 'Semoga beasiswa ini membawa berkah untuk adik-adik mahasiswa.',
   is_message_public: true,
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-test-order-001' // Same key & same complete payload as Test 1!
 }, 'TEST', BASE_TIME);
 
@@ -395,6 +402,8 @@ assert(orderReplay.data && orderReplay.data.donation.id === orderValid.data.dona
 const orderConflict = DonationOrderService.createDonationOrder({
   program_id: 'PRG-001',
   amount: 500000, // Different amount!
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-test-order-001'
 }, 'TEST', BASE_TIME);
 
@@ -410,6 +419,8 @@ const orderConflictEmail = DonationOrderService.createDonationOrder({
   donor_phone: '081234567890',
   message_doa: 'Semoga beasiswa ini membawa berkah untuk adik-adik mahasiswa.',
   is_message_public: true,
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-test-order-001'
 }, 'TEST', BASE_TIME);
 assert(orderConflictEmail.success === false && orderConflictEmail.statusCode === 409 && orderConflictEmail.error === 'IDEMPOTENCY_CONFLICT',
@@ -423,6 +434,8 @@ const orderConflictPhone = DonationOrderService.createDonationOrder({
   donor_phone: '089999999999', // Different phone!
   message_doa: 'Semoga beasiswa ini membawa berkah untuk adik-adik mahasiswa.',
   is_message_public: true,
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-test-order-001'
 }, 'TEST', BASE_TIME);
 assert(orderConflictPhone.success === false && orderConflictPhone.statusCode === 409 && orderConflictPhone.error === 'IDEMPOTENCY_CONFLICT',
@@ -436,6 +449,8 @@ const orderConflictName = DonationOrderService.createDonationOrder({
   donor_phone: '081234567890',
   message_doa: 'Semoga beasiswa ini membawa berkah untuk adik-adik mahasiswa.',
   is_message_public: true,
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-test-order-001'
 }, 'TEST', BASE_TIME);
 assert(orderConflictName.success === false && orderConflictName.statusCode === 409 && orderConflictName.error === 'IDEMPOTENCY_CONFLICT',
@@ -450,6 +465,8 @@ const orderConflictAnon = DonationOrderService.createDonationOrder({
   is_anonymous: true, // Different anonymity setting!
   message_doa: 'Semoga beasiswa ini membawa berkah untuk adik-adik mahasiswa.',
   is_message_public: true,
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-test-order-001'
 }, 'TEST', BASE_TIME);
 assert(orderConflictAnon.success === false && orderConflictAnon.statusCode === 409 && orderConflictAnon.error === 'IDEMPOTENCY_CONFLICT',
@@ -464,6 +481,8 @@ const orderConflictMsg = DonationOrderService.createDonationOrder({
   is_anonymous: false,
   message_doa: 'Pesan doa yang berbeda sekali.', // Different doa!
   is_message_public: true,
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-test-order-001'
 }, 'TEST', BASE_TIME);
 assert(orderConflictMsg.success === false && orderConflictMsg.statusCode === 409 && orderConflictMsg.error === 'IDEMPOTENCY_CONFLICT',
@@ -478,6 +497,8 @@ const orderConflictMsgPub = DonationOrderService.createDonationOrder({
   is_anonymous: false,
   message_doa: 'Semoga beasiswa ini membawa berkah untuk adik-adik mahasiswa.',
   is_message_public: false, // Different visibility!
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-test-order-001'
 }, 'TEST', BASE_TIME);
 assert(orderConflictMsgPub.success === false && orderConflictMsgPub.statusCode === 409 && orderConflictMsgPub.error === 'IDEMPOTENCY_CONFLICT',
@@ -496,6 +517,8 @@ SpreadsheetService.appendRecord(CONFIG.SHEETS.DONATIONS, {
 const replayCancelled = DonationOrderService.createDonationOrder({
   program_id: 'PRG-001',
   amount: 150000,
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-cancelled-state'
 }, 'TEST', BASE_TIME);
 assert(replayCancelled.success === false && replayCancelled.statusCode === 409 && replayCancelled.error === 'IDEMPOTENCY_ORDER_CANCELLED',
@@ -513,6 +536,8 @@ SpreadsheetService.appendRecord(CONFIG.SHEETS.DONATIONS, {
 const replayInDoubt = DonationOrderService.createDonationOrder({
   program_id: 'PRG-001',
   amount: 175000,
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-indoubt-state'
 }, 'TEST', BASE_TIME);
 assert(replayInDoubt.success === false && replayInDoubt.statusCode === 409 && replayInDoubt.in_doubt === true && replayInDoubt.error === 'IDEMPOTENCY_ORDER_IN_DOUBT',
@@ -530,6 +555,8 @@ SpreadsheetService.appendRecord(CONFIG.SHEETS.DONATIONS, {
 const replayExpired = DonationOrderService.createDonationOrder({
   program_id: 'PRG-001',
   amount: 190000,
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-expired-state'
 }, 'TEST', BASE_TIME);
 assert(replayExpired.success === false && replayExpired.statusCode === 409 && replayExpired.error === 'IDEMPOTENCY_ORDER_EXPIRED',
@@ -554,6 +581,8 @@ SpreadsheetService.appendRecord(CONFIG.SHEETS.PAYMENTS, {
 const replayPaid = DonationOrderService.createDonationOrder({
   program_id: 'PRG-001',
   amount: 225000,
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-paid-state'
 }, 'TEST', BASE_TIME);
 assert(replayPaid.success === true && replayPaid.statusCode === 200 && replayPaid.message.includes('PAID'),
@@ -579,6 +608,8 @@ SpreadsheetService.appendRecord(CONFIG.SHEETS.PAYMENTS, {
 const replayPartial = DonationOrderService.createDonationOrder({
   program_id: 'PRG-001',
   amount: 350000,
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-partial-state'
 }, 'TEST', BASE_TIME);
 assert(replayPartial.success === true && replayPartial.statusCode === 200 && replayPartial.message.includes('PARTIAL'),
@@ -597,6 +628,8 @@ SpreadsheetService.appendRecord(CONFIG.SHEETS.DONATIONS, {
 const replayRefunded = DonationOrderService.createDonationOrder({
   program_id: 'PRG-001',
   amount: 240000,
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-refunded-state'
 }, 'TEST', BASE_TIME);
 assert(replayRefunded.success === false && replayRefunded.statusCode === 409 && replayRefunded.error === 'IDEMPOTENCY_ORDER_REFUNDED',
@@ -607,6 +640,8 @@ simulateLockFailure = true;
 const orderLocked = DonationOrderService.createDonationOrder({
   program_id: 'PRG-001',
   amount: 100000,
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-locked-test'
 }, 'TEST');
 simulateLockFailure = false;
@@ -636,6 +671,8 @@ const orderDonFail = DonationOrderService.createDonationOrder({
   amount: 150000,
   donor_name: 'Orphan Candidate',
   donor_email: 'orphan@example.com',
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-don-fail'
 }, 'TEST');
 assert(orderDonFail.success === false && orderDonFail.error === 'DONATION_WRITE_FAILED',
@@ -675,6 +712,8 @@ const orderDonDoubleFail = DonationOrderService.createDonationOrder({
   amount: 160000,
   donor_name: 'Double Fail Candidate',
   donor_email: 'doublefail@example.com',
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-don-double-fail'
 }, 'TEST');
 SpreadsheetService.updateRecordById = originalUpdateRecordById; // Restore
@@ -690,6 +729,8 @@ paySheet._failNextAppend = true; // Payment write will fail!
 const orderPayFail = DonationOrderService.createDonationOrder({
   program_id: 'PRG-001',
   amount: 180000,
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-pay-fail'
 }, 'TEST');
 
@@ -721,6 +762,8 @@ paySheet._failNextAppend = true;
 const orderInDoubt = DonationOrderService.createDonationOrder({
   program_id: 'PRG-001',
   amount: 220000,
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-in-doubt-test'
 }, 'TEST');
 
@@ -759,6 +802,8 @@ console.log('======================================================');
 const orderTiming = DonationOrderService.createDonationOrder({
   program_id: 'PRG-001',
   amount: 300000,
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-timing-test'
 }, 'TEST', BASE_TIME);
 
@@ -779,6 +824,8 @@ assert(orderTiming.data.donation.status === 'PENDING' && orderTiming.data.paymen
 const maliciousOrder = DonationOrderService.createDonationOrder({
   program_id: 'PRG-001',
   amount: 100000,
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   status: 'PAID', // Injected!
   actual_received_amount: 100000, // Injected!
   refunded_amount: 50000, // Injected!
@@ -792,17 +839,20 @@ assert(maliciousOrder.data.donation.status === 'PENDING' &&
   maliciousOrder.data.donation.paid_at === '',
   'Test 20: Zero-trust enforced: Injected status, actual_received_amount, and paid_at are strictly ignored');
 
-// 21. API POST action=create_donation via Code.gs doPost
+// 21. API POST action=create_donation via Code.gs doPost (Sprint 3.3.2a requires gateway_secret)
 const apiEvent = {
   parameter: { action: 'create_donation', env: 'TEST' },
   postData: {
     contents: JSON.stringify({
+      gateway_secret: mockProperties.WEBHOOK_SECRET_KEY,
       program_id: 'PRG-001',
       amount: 125000,
       donor_name: 'Siti Rahmawati',
       donor_email: 'siti@example.com',
       is_alumni: false,
       is_anonymous: false,
+      payment_method: 'PAYMENT_GATEWAY',
+      channel_code: 'MIDTRANS',
       idempotency_key: 'idem-api-post-001'
     })
   }
@@ -901,6 +951,8 @@ const safeOrder1 = DonationOrderService.createDonationOrder({
   donor_email: undefined,
   donor_phone: '',
   message_doa: null,
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-safe-nulls-001'
 }, 'TEST', BASE_TIME);
 assert(safeOrder1.success === true && safeOrder1.statusCode === 201,
@@ -913,6 +965,8 @@ const safeReplay1 = DonationOrderService.createDonationOrder({
   donor_email: null,
   donor_phone: undefined,
   message_doa: undefined,
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-safe-nulls-001'
 }, 'TEST', BASE_TIME);
 assert(safeReplay1.success === true && safeReplay1.idempotent_replay === true,
@@ -924,6 +978,8 @@ const piiOrder = DonationOrderService.createDonationOrder({
   amount: 100000,
   message_doa: 'Doa terbaik, hubungi saya di 08123456789 atau donatur@example.com',
   is_message_public: true, // Requested public!
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-pii-prayer-001'
 }, 'TEST', BASE_TIME);
 assert(piiOrder.success === true &&
@@ -953,6 +1009,8 @@ simulateLockFailure = true;
 const failLockAttempt = DonationOrderService.createDonationOrder({
   program_id: 'PRG-001',
   amount: 210000,
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-retry-after-lock'
 }, 'TEST', BASE_TIME);
 simulateLockFailure = false;
@@ -962,6 +1020,8 @@ assert(failLockAttempt.success === false && failLockAttempt.statusCode === 429,
 const retryAfterLockSuccess = DonationOrderService.createDonationOrder({
   program_id: 'PRG-001',
   amount: 210000,
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'idem-retry-after-lock'
 }, 'TEST', BASE_TIME);
 assert(retryAfterLockSuccess.success === true && retryAfterLockSuccess.statusCode === 201,
@@ -1379,8 +1439,8 @@ const newOrderPayload = {
   donor_name: 'Donatur Pra-Rilis',
   donor_email: 'donatur.praris@example.com',
   is_anonymous: false,
-  payment_method: 'MANUAL_TRANSFER',
-  channel_code: 'BCA_TRANSFER',
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'MIDTRANS',
   idempotency_key: 'IDEM-PRE-REL-001'
 };
 
@@ -1507,6 +1567,161 @@ assert(allTotalsFinal[DELTA_PROG] === 700000,
 
 assert(allTotalsFinal[DELTA_PROG] === deltaSingleTotal,
   'Test 36m (Pre-release): Strict parity invariant between individual and batch aggregation holds with historical null/blank/valid refunds');
+
+console.log('\n======================================================');
+console.log('🧪 SPRINT 3.3.2a SUITE 10: GATEWAY AUTH, FAIL-CLOSED CHANNELS & COL-INDEX LOOKUP');
+console.log('======================================================');
+
+// E.1: create_donation without gateway_secret, wrong secret, or query secret MUST be rejected (401 UNAUTHORIZED)
+const txSheetBeforeOrders = mockSS.getSheetByName(CONFIG.SHEETS.TRANSACTIONS);
+const txCountBefore = txSheetBeforeOrders ? txSheetBeforeOrders.getLastRow() : 0;
+
+const unauthCreateRes = doPost({
+  parameter: { action: 'create_donation', key: mockProperties.WEBHOOK_SECRET_KEY },
+  postData: {
+    contents: JSON.stringify({
+      program_id: 'PRG-001',
+      amount: 50000,
+      payment_method: 'PAYMENT_GATEWAY',
+      channel_code: 'MIDTRANS',
+      idempotency_key: 'idem-unauth-create-001'
+    })
+  }
+});
+const unauthCreateJson = JSON.parse(unauthCreateRes.getContent());
+assert(unauthCreateJson.success === false && unauthCreateJson.statusCode === 401 && unauthCreateJson.error === 'UNAUTHORIZED',
+  'Test 37a (Sprint 3.3.2a): create_donation without gateway_secret in POST body (even with URL key) is rejected 401 UNAUTHORIZED');
+
+const wrongSecretCreateRes = doPost({
+  parameter: { action: 'create_donation' },
+  postData: {
+    contents: JSON.stringify({
+      gateway_secret: 'WRONG_SECRET_VALUE',
+      program_id: 'PRG-001',
+      amount: 50000,
+      payment_method: 'PAYMENT_GATEWAY',
+      channel_code: 'MIDTRANS',
+      idempotency_key: 'idem-unauth-create-002'
+    })
+  }
+});
+const wrongSecretCreateJson = JSON.parse(wrongSecretCreateRes.getContent());
+assert(wrongSecretCreateJson.success === false && wrongSecretCreateJson.statusCode === 401 && wrongSecretCreateJson.error === 'UNAUTHORIZED',
+  'Test 37b (Sprint 3.3.2a): create_donation with invalid gateway_secret is rejected 401 UNAUTHORIZED');
+
+// E.2: create_donation with valid gateway_secret succeeds
+const authCreateRes = doPost({
+  parameter: { action: 'create_donation' },
+  postData: {
+    contents: JSON.stringify({
+      gateway_secret: mockProperties.WEBHOOK_SECRET_KEY,
+      program_id: 'PRG-001',
+      amount: 50000,
+      donor_name: 'Donatur Terotentikasi',
+      payment_method: 'PAYMENT_GATEWAY',
+      channel_code: 'MIDTRANS',
+      idempotency_key: 'idem-auth-create-003'
+    })
+  }
+});
+const authCreateJson = JSON.parse(authCreateRes.getContent());
+assert(authCreateJson.success === true && authCreateJson.statusCode === 201 &&
+  authCreateJson.data.donation.status === 'PENDING' && authCreateJson.data.payment.status === 'INITIATED',
+  'Test 37c (Sprint 3.3.2a): create_donation with valid gateway_secret succeeds 201 as PENDING/INITIATED');
+
+// E.3: Unknown payment_method rejected
+const badMethodRes = DonationOrderService.createDonationOrder({
+  program_id: 'PRG-001',
+  amount: 50000,
+  payment_method: 'CRYPTO_TRANSFER',
+  channel_code: 'MIDTRANS',
+  idempotency_key: 'idem-bad-method-001'
+}, 'TEST', BASE_TIME);
+assert(badMethodRes.success === false && badMethodRes.statusCode === 400 && badMethodRes.error === 'INVALID_PAYMENT_METHOD',
+  'Test 37d (Sprint 3.3.2a): Unknown payment_method is rejected 400 INVALID_PAYMENT_METHOD');
+
+// E.4: Unknown or unconfigured channel_code rejected fail-closed (even when hasRealAccount=true on BRI)
+const badGatewayChannelRes = DonationOrderService.createDonationOrder({
+  program_id: 'PRG-001',
+  amount: 50000,
+  payment_method: 'PAYMENT_GATEWAY',
+  channel_code: 'UNKNOWN_GW',
+  idempotency_key: 'idem-bad-gw-chan-001'
+}, 'TEST', BASE_TIME);
+assert(badGatewayChannelRes.success === false && badGatewayChannelRes.error === 'INVALID_CHANNEL_CODE',
+  'Test 37e (Sprint 3.3.2a): Unknown channel_code on PAYMENT_GATEWAY is rejected INVALID_CHANNEL_CODE');
+
+const badBankChannelRes = DonationOrderService.createDonationOrder({
+  program_id: 'PRG-001',
+  amount: 50000,
+  payment_method: 'MANUAL_BANK_TRANSFER',
+  channel_code: 'UNKNOWN_BANK',
+  idempotency_key: 'idem-bad-bank-chan-001'
+}, 'TEST', BASE_TIME);
+assert(badBankChannelRes.success === false && badBankChannelRes.error === 'INVALID_CHANNEL_CODE',
+  'Test 37f (Sprint 3.3.2a): Unknown bank channel_code is rejected INVALID_CHANNEL_CODE');
+
+// BRI has hasRealAccount: true in Config.gs, yet BANK_TRANSFER_ACCOUNTS is empty -> MUST fail closed!
+const briUnconfiguredRes = DonationOrderService.createDonationOrder({
+  program_id: 'PRG-001',
+  amount: 50000,
+  payment_method: 'MANUAL_BANK_TRANSFER',
+  channel_code: 'BRI',
+  idempotency_key: 'idem-bri-unconfigured-001'
+}, 'TEST', BASE_TIME);
+assert(briUnconfiguredRes.success === false && briUnconfiguredRes.error === 'BANK_CHANNEL_UNAVAILABLE',
+  'Test 37g (Sprint 3.3.2a): BRI fails closed BANK_CHANNEL_UNAVAILABLE without official account config despite hasRealAccount=true');
+
+// Disabled bank channel also fails closed
+mockProperties.BANK_TRANSFER_ACCOUNTS = JSON.stringify({
+  BRI: { enabled: false, account_number: 'UNIT-TEST-REF-ONLY', account_holder: 'Unit Test Org' }
+});
+const briDisabledRes = DonationOrderService.createDonationOrder({
+  program_id: 'PRG-001',
+  amount: 50000,
+  payment_method: 'MANUAL_BANK_TRANSFER',
+  channel_code: 'BRI',
+  idempotency_key: 'idem-bri-disabled-001'
+}, 'TEST', BASE_TIME);
+assert(briDisabledRes.success === false && briDisabledRes.error === 'BANK_CHANNEL_UNAVAILABLE',
+  'Test 37h (Sprint 3.3.2a): Disabled bank channel fails closed BANK_CHANNEL_UNAVAILABLE');
+
+// E.5 & E.6: Configured MANUAL_BANK_TRANSFER creates PENDING/INITIATED INV/... order with 0 Transactions rows
+mockProperties.BANK_TRANSFER_ACCOUNTS = JSON.stringify({
+  BRI: { enabled: true, account_number: 'UNIT-TEST-REF-ONLY', account_holder: 'Unit Test Org' }
+});
+const bankOrderRes = DonationOrderService.createDonationOrder({
+  program_id: 'PRG-001',
+  amount: 75000,
+  donor_name: 'Donatur Bank Manual',
+  payment_method: 'MANUAL_BANK_TRANSFER',
+  channel_code: 'BRI',
+  idempotency_key: 'idem-bank-valid-001'
+}, 'TEST', BASE_TIME);
+delete mockProperties.BANK_TRANSFER_ACCOUNTS;
+
+assert(bankOrderRes.success === true && bankOrderRes.statusCode === 201 &&
+  bankOrderRes.data.payment.payment_number.indexOf('INV/') === 0 &&
+  bankOrderRes.data.donation.status === 'PENDING' &&
+  bankOrderRes.data.payment.status === 'INITIATED',
+  'Test 37i (Sprint 3.3.2a): MANUAL_BANK_TRANSFER order starts strictly as PENDING/INITIATED with INV/... number');
+
+const txSheetAfterOrders = mockSS.getSheetByName(CONFIG.SHEETS.TRANSACTIONS);
+const txCountAfter = txSheetAfterOrders ? txSheetAfterOrders.getLastRow() : 0;
+assert(txCountAfter === txCountBefore,
+  'Test 37j (Sprint 3.3.2a): Zero CREDIT transactions added to Transactions sheet when orders are created');
+
+// E.7: check_payment_status finds INV/... via real SpreadsheetService 1-based column 3 (payment_number)
+const bankOrderNumber = bankOrderRes.data.payment.payment_number;
+const statusGetRes = doGet({ parameter: { action: 'check_payment_status', order_id: bankOrderNumber } });
+const statusGetJson = JSON.parse(statusGetRes.getContent());
+assert(statusGetJson.success === true && statusGetJson.statusCode === 200 &&
+  statusGetJson.order_id === bankOrderNumber &&
+  statusGetJson.payment_id === bankOrderRes.data.payment.id &&
+  statusGetJson.payment_status === 'INITIATED' &&
+  statusGetJson.donation_status === 'PENDING' &&
+  statusGetJson.method_type === 'MANUAL_BANK_TRANSFER',
+  'Test 37k (Sprint 3.3.2a): doGet check_payment_status finds INV/... using real 1-based column 3 (payment_number)');
 
 console.log('\n======================================================');
 console.log(`🏁 COMPLETE TEST RUNNER SUMMARY: ${passed} PASSED, ${failed} FAILED`);

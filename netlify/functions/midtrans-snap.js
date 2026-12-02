@@ -211,7 +211,19 @@ exports.createHandler = function (injectedDeps = {}) {
       };
     }
 
-    const programId = String(body.program_id || 'PRG-001').trim();
+    const programId = String(body.program_id || '').trim();
+    if (!programId || !/^[a-zA-Z0-9_-]{1,64}$/.test(programId)) {
+      return {
+        statusCode: 400,
+        headers: corsHeaders,
+        body: JSON.stringify({
+          success: false,
+          error: 'MISSING_PROGRAM_ID',
+          message: 'Parameter program_id wajib dipilih dan harus valid.'
+        })
+      };
+    }
+
     const donorEmail = String(body.donor_email || body.email || '').trim();
     const donorPhone = String(body.donor_phone || body.phone || '').trim();
     const isAnonymous = Boolean(body.is_anonymous === true || body.is_anonymous === 'true');
@@ -286,6 +298,17 @@ exports.createHandler = function (injectedDeps = {}) {
 
     const donationData = orderResult.data.donation;
     const paymentData = orderResult.data.payment;
+    if (!donationData || !paymentData) {
+      return {
+        statusCode: 502,
+        headers: corsHeaders,
+        body: JSON.stringify({
+          success: false,
+          error: 'INVALID_ORDER_RESPONSE',
+          message: 'Respons pesanan donasi dari backend tidak lengkap.'
+        })
+      };
+    }
     // Order ID for Midtrans is the unique payment_number (e.g. INV-20261117-XXXXX)
     const orderId = String(paymentData.payment_number || paymentData.id);
     const grossAmount = Math.round(Number(paymentData.amount) || numAmount);
@@ -303,16 +326,16 @@ exports.createHandler = function (injectedDeps = {}) {
             gross_amount: grossAmount
           },
           customer_details: {
-            first_name: isAnonymous ? 'Donatur Beasiswa' : donorName,
-            email: donorEmail || 'donatur@beasiswa.ikaupi.org',
-            phone: donorPhone || '081234567890'
+            first_name: isAnonymous ? 'Donatur Pendidikan' : donorName,
+            email: isAnonymous ? 'anonim@donasi-pendidikan.example' : (donorEmail || 'donatur@donasi-pendidikan.example'),
+            phone: isAnonymous ? '' : (donorPhone || '081234567890')
           },
           item_details: [
             {
               id: donationData.program_id || 'DONATION',
               price: grossAmount,
               quantity: 1,
-              name: 'Donasi Beasiswa IKA UPI'
+              name: 'Donasi Bantuan Pendidikan'
             }
           ]
         };

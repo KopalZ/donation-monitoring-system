@@ -48,12 +48,17 @@ function resolveAction(event) {
   if (headerAction) return headerAction;
 
   const path = String(event.path || '').toLowerCase();
+  if (path.endsWith('/v2/reconciliation/queue') || path.includes('/v2/reconciliation/queue')) return 'v2_reconciliation_queue';
+  if (path.endsWith('/v2/reconciliation/detail') || path.includes('/v2/reconciliation/detail')) return 'v2_reconciliation_detail';
+  if (path.endsWith('/v2/reconciliation/resolve') || path.includes('/v2/reconciliation/resolve')) return 'v2_reconciliation_resolve';
   if (path.endsWith('/v2/summary') || path.includes('/v2/summary')) return 'v2_summary';
   if (path.endsWith('/v2/transactions') || path.includes('/v2/transactions')) return 'v2_transactions';
   if (path.endsWith('/v2/verify') || path.includes('/v2/verify')) return 'v2_verify';
   if (path.endsWith('/summary') || path.includes('/api/summary')) return 'summary';
   if (path.endsWith('/transactions') || path.includes('/api/transactions')) return 'transactions';
   if (path.endsWith('/verify') || path.includes('/api/verify')) return 'verify';
+  if (path.endsWith('/programs') || path.includes('/api/programs')) return 'programs';
+  if (path.endsWith('/program_detail') || path.includes('/api/program_detail')) return 'program_detail';
   if (path.endsWith('/public_stats') || path.includes('/api/public_stats')) return 'public_stats';
   if (path.endsWith('/ping') || path.includes('/api/ping')) return 'ping';
 
@@ -433,6 +438,314 @@ exports.createHandler = function(injectedDeps = {}) {
             action: 'verify',
             transaction_id: transactionId,
             new_status: newStatus,
+            reason: String(bodyJson.reason || '').trim(),
+            actor_user_id: authRes.user.user_id,
+            gateway_secret: upstreamSecret
+          };
+
+          const response = await fetchFn(targetUrl.toString(), {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Webhook-Secret': upstreamSecret
+            },
+            body: JSON.stringify(upstreamPayload)
+          });
+
+          const dataText = await response.text();
+          return {
+            statusCode: response.status || 200,
+            headers: corsHeaders,
+            body: dataText
+          };
+        } catch (fetchErr) {
+          return {
+            statusCode: 502,
+            headers: corsHeaders,
+            body: JSON.stringify({
+              success: false,
+              error: 'BAD_GATEWAY',
+              message: 'Gagal menghubungi backend Google Apps Script: ' + fetchErr.message
+            })
+          };
+        }
+      }
+
+      // ----------------------------------------------------------------------
+      // V2 ROUTE D: GET /api/v2/reconciliation/queue (RECONCILE_MUTATION)
+      // ----------------------------------------------------------------------
+      if (action === 'v2_reconciliation_queue') {
+        if (event.httpMethod !== 'GET') {
+          return {
+            statusCode: 405,
+            headers: corsHeaders,
+            body: JSON.stringify({
+              success: false,
+              error: 'METHOD_NOT_ALLOWED',
+              message: 'Endpoint /api/v2/reconciliation/queue hanya menerima metode HTTP GET.'
+            })
+          };
+        }
+
+        const authRes = await authorizeFn(event, {
+          requiredPermission: 'RECONCILE_MUTATION'
+        }, injectedDeps);
+
+        if (!authRes.authorized) {
+          return {
+            statusCode: authRes.statusCode || 401,
+            headers: corsHeaders,
+            body: JSON.stringify({
+              success: false,
+              error: authRes.error,
+              message: authRes.message
+            })
+          };
+        }
+
+        try {
+          const targetUrl = new URL(appsScriptUrl);
+          targetUrl.searchParams.set('action', 'manual_reconciliation_queue');
+
+          const upstreamPayload = {
+            action: 'manual_reconciliation_queue',
+            actor_user_id: authRes.user.user_id,
+            status: String(event.queryStringParameters?.status || 'ALL').trim().toUpperCase(),
+            limit: parseInt(event.queryStringParameters?.limit || '50', 10) || 50,
+            gateway_secret: upstreamSecret
+          };
+
+          const response = await fetchFn(targetUrl.toString(), {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Webhook-Secret': upstreamSecret
+            },
+            body: JSON.stringify(upstreamPayload)
+          });
+
+          const dataText = await response.text();
+          return {
+            statusCode: response.status || 200,
+            headers: corsHeaders,
+            body: dataText
+          };
+        } catch (fetchErr) {
+          return {
+            statusCode: 502,
+            headers: corsHeaders,
+            body: JSON.stringify({
+              success: false,
+              error: 'BAD_GATEWAY',
+              message: 'Gagal menghubungi backend Google Apps Script: ' + fetchErr.message
+            })
+          };
+        }
+      }
+
+      // ----------------------------------------------------------------------
+      // V2 ROUTE E: GET /api/v2/reconciliation/detail (RECONCILE_MUTATION)
+      // ----------------------------------------------------------------------
+      if (action === 'v2_reconciliation_detail') {
+        if (event.httpMethod !== 'GET') {
+          return {
+            statusCode: 405,
+            headers: corsHeaders,
+            body: JSON.stringify({
+              success: false,
+              error: 'METHOD_NOT_ALLOWED',
+              message: 'Endpoint /api/v2/reconciliation/detail hanya menerima metode HTTP GET.'
+            })
+          };
+        }
+
+        const authRes = await authorizeFn(event, {
+          requiredPermission: 'RECONCILE_MUTATION'
+        }, injectedDeps);
+
+        if (!authRes.authorized) {
+          return {
+            statusCode: authRes.statusCode || 401,
+            headers: corsHeaders,
+            body: JSON.stringify({
+              success: false,
+              error: authRes.error,
+              message: authRes.message
+            })
+          };
+        }
+
+        const txId = String(event.queryStringParameters?.transaction_id || '').trim();
+        if (!txId) {
+          return {
+            statusCode: 400,
+            headers: corsHeaders,
+            body: JSON.stringify({
+              success: false,
+              error: 'MISSING_TRANSACTION_ID',
+              message: 'Parameter query transaction_id wajib diisi.'
+            })
+          };
+        }
+
+        try {
+          const targetUrl = new URL(appsScriptUrl);
+          targetUrl.searchParams.set('action', 'manual_reconciliation_detail');
+
+          const upstreamPayload = {
+            action: 'manual_reconciliation_detail',
+            actor_user_id: authRes.user.user_id,
+            transaction_id: txId,
+            gateway_secret: upstreamSecret
+          };
+
+          const response = await fetchFn(targetUrl.toString(), {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Webhook-Secret': upstreamSecret
+            },
+            body: JSON.stringify(upstreamPayload)
+          });
+
+          const dataText = await response.text();
+          return {
+            statusCode: response.status || 200,
+            headers: corsHeaders,
+            body: dataText
+          };
+        } catch (fetchErr) {
+          return {
+            statusCode: 502,
+            headers: corsHeaders,
+            body: JSON.stringify({
+              success: false,
+              error: 'BAD_GATEWAY',
+              message: 'Gagal menghubungi backend Google Apps Script: ' + fetchErr.message
+            })
+          };
+        }
+      }
+
+      // ----------------------------------------------------------------------
+      // V2 ROUTE F: POST /api/v2/reconciliation/resolve (RECONCILE_MUTATION)
+      // ----------------------------------------------------------------------
+      if (action === 'v2_reconciliation_resolve') {
+        if (event.httpMethod !== 'POST') {
+          return {
+            statusCode: 405,
+            headers: corsHeaders,
+            body: JSON.stringify({
+              success: false,
+              error: 'METHOD_NOT_ALLOWED',
+              message: 'Endpoint /api/v2/reconciliation/resolve hanya menerima metode HTTP POST.'
+            })
+          };
+        }
+
+        const csrfCheck = validateCsrf(event);
+        if (!csrfCheck.valid) {
+          return {
+            statusCode: csrfCheck.statusCode || 403,
+            headers: corsHeaders,
+            body: JSON.stringify({
+              success: false,
+              error: csrfCheck.error,
+              message: csrfCheck.message
+            })
+          };
+        }
+
+        const payloadCheck = validatePayloadSize(event);
+        if (!payloadCheck.valid) {
+          return {
+            statusCode: payloadCheck.statusCode || 413,
+            headers: corsHeaders,
+            body: JSON.stringify({
+              success: false,
+              error: payloadCheck.error,
+              message: payloadCheck.message
+            })
+          };
+        }
+
+        const authRes = await authorizeFn(event, {
+          requiredPermission: 'RECONCILE_MUTATION'
+        }, injectedDeps);
+
+        if (!authRes.authorized) {
+          return {
+            statusCode: authRes.statusCode || 401,
+            headers: corsHeaders,
+            body: JSON.stringify({
+              success: false,
+              error: authRes.error,
+              message: authRes.message
+            })
+          };
+        }
+
+        let bodyJson = {};
+        try {
+          bodyJson = JSON.parse(event.body || '{}');
+        } catch (parseErr) {
+          return {
+            statusCode: 400,
+            headers: corsHeaders,
+            body: JSON.stringify({
+              success: false,
+              error: 'INVALID_JSON',
+              message: 'Body request harus berupa JSON valid.'
+            })
+          };
+        }
+
+        const txId = String(bodyJson.transaction_id || '').trim();
+        const decision = String(bodyJson.decision || '').trim().toUpperCase();
+        const reason = String(bodyJson.reason || '').trim();
+        const paymentId = String(bodyJson.payment_id || '').trim();
+        const proofReference = String(bodyJson.proof_reference || '').trim();
+        const allowPeriodException = bodyJson.allow_period_exception === true;
+        const periodExceptionReason = String(bodyJson.period_exception_reason || '').trim();
+
+        if (!txId || (decision !== 'MATCH' && decision !== 'REJECT') || !reason) {
+          return {
+            statusCode: 400,
+            headers: corsHeaders,
+            body: JSON.stringify({
+              success: false,
+              error: 'BAD_REQUEST',
+              message: 'Parameter transaction_id, decision (MATCH/REJECT), dan reason wajib diisi.'
+            })
+          };
+        }
+        if (decision === 'MATCH' && !paymentId) {
+          return {
+            statusCode: 400,
+            headers: corsHeaders,
+            body: JSON.stringify({
+              success: false,
+              error: 'MISSING_PAYMENT_ID',
+              message: 'Parameter payment_id wajib diisi untuk keputusan MATCH.'
+            })
+          };
+        }
+
+        try {
+          const targetUrl = new URL(appsScriptUrl);
+          targetUrl.searchParams.set('action', 'manual_reconciliation_resolve');
+
+          // Security invariant: NEVER trust client role/actor_user_id in body;
+          // use verified session actor_user_id and server-side gateway_secret.
+          const upstreamPayload = {
+            action: 'manual_reconciliation_resolve',
+            transaction_id: txId,
+            decision,
+            payment_id: decision === 'MATCH' ? paymentId : '',
+            reason,
+            proof_reference: proofReference,
+            allow_period_exception: allowPeriodException,
+            period_exception_reason: periodExceptionReason,
             actor_user_id: authRes.user.user_id,
             gateway_secret: upstreamSecret
           };
@@ -494,9 +807,19 @@ exports.createHandler = function(injectedDeps = {}) {
       };
     }
 
-    const isPublic = action === 'public_stats' || action === 'ping';
+    const isPublicCatalog = action === 'programs' || action === 'program_detail';
+    const isPublicReadOnly = isPublicCatalog || ((action === 'public_stats' || action === 'ping') && !isPost);
+    const isPublic = action === 'public_stats' || action === 'ping' || isPublicCatalog;
 
-    if (!appsScriptUrl || !upstreamSecret) {
+    if (isPublicCatalog && isPost) {
+      return {
+        statusCode: 405,
+        headers: legacyHeaders,
+        body: JSON.stringify({ success: false, error: 'METHOD_NOT_ALLOWED', message: 'Endpoint katalog publik hanya menerima HTTP GET.' })
+      };
+    }
+
+    if (!appsScriptUrl || (!isPublicReadOnly && !upstreamSecret)) {
       return {
         statusCode: 503,
         headers: legacyHeaders,
@@ -566,31 +889,235 @@ exports.createHandler = function(injectedDeps = {}) {
       const targetUrl = new URL(appsScriptUrl);
       targetUrl.searchParams.set('action', action);
 
-      let forwardBody = isPost ? (event.body || '{}') : JSON.stringify({
-        action: action,
-        bank: event.queryStringParameters?.bank || 'ALL',
-        status: event.queryStringParameters?.status || 'ALL',
-        limit: event.queryStringParameters?.limit || '100'
-      });
+      if (isPublicCatalog) {
+        let queryId = '';
+        if (action === 'program_detail') {
+          queryId = String(
+            event.queryStringParameters?.id ||
+            event.queryStringParameters?.program_id ||
+            event.queryStringParameters?.slug || ''
+          ).trim();
+          if (!queryId || !/^[a-zA-Z0-9_-]{1,64}$/.test(queryId)) {
+            return {
+              statusCode: 400,
+              headers: legacyHeaders,
+              body: JSON.stringify({
+                success: false,
+                error: 'BAD_REQUEST',
+                message: 'Parameter id atau slug program tidak valid (wajib alfanumerik, "-" atau "_", maks 64 karakter).'
+              })
+            };
+          }
+          targetUrl.searchParams.set('id', queryId);
+        }
 
-      try {
-        const parsed = JSON.parse(forwardBody);
-        parsed.gateway_secret = upstreamSecret;
-        parsed.action = action;
-        forwardBody = JSON.stringify(parsed);
-      } catch (e) {}
+        const response = await fetchFn(targetUrl.toString(), {
+          method: 'GET',
+          headers: { 'Accept': 'application/json' }
+        });
+        const rawText = await response.text();
+        let parsed;
+        try {
+          parsed = JSON.parse(rawText);
+        } catch (parseErr) {
+          return {
+            statusCode: 502,
+            headers: legacyHeaders,
+            body: JSON.stringify({
+              success: false,
+              error: 'BAD_GATEWAY',
+              message: 'Respons katalog dari Google Apps Script bukan JSON valid.'
+            })
+          };
+        }
 
-      const fetchOptions = {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Webhook-Secret': upstreamSecret
-        },
-        body: forwardBody
-      };
+        if (!parsed || parsed.success === false) {
+          const errStatus = Number(parsed && parsed.statusCode) >= 400 ? Number(parsed.statusCode) : (response.status >= 400 ? response.status : 404);
+          return {
+            statusCode: errStatus,
+            headers: legacyHeaders,
+            body: JSON.stringify({
+              success: false,
+              error: (parsed && parsed.error) || 'NOT_FOUND',
+              message: (parsed && parsed.message) || 'Program bantuan tidak ditemukan.'
+            })
+          };
+        }
+
+        const sanitizeProgramSummary = (p) => ({
+          id: String(p.id || '').trim(),
+          code: String(p.code || ''),
+          title: String(p.title || ''),
+          slug: String(p.slug || ''),
+          description: String(p.description || ''),
+          category: String(p.category || ''),
+          target_amount: Number(p.target_amount) || 0,
+          collected_amount: Number(p.collected_amount) || 0,
+          progress_percentage: Number(p.progress_percentage) || 0,
+          start_date: String(p.start_date || ''),
+          end_date: String(p.end_date || ''),
+          is_active: true
+        });
+
+        const sanitizeRecentDonors = (list) => {
+          if (!Array.isArray(list)) return [];
+          return list.map(d => ({
+            display_name: String((d && d.display_name) || 'Anonim'),
+            amount: Number(d && d.amount) || 0,
+            is_alumni: Boolean(d && d.is_alumni),
+            time_ago: String((d && d.time_ago) || ''),
+            message_doa: String((d && d.message_doa) || '')
+          }));
+        };
+
+        if (action === 'programs') {
+          const items = Array.isArray(parsed.data)
+            ? parsed.data.filter(p => p && (p.is_active === true || p.is_active === 'TRUE')).map(sanitizeProgramSummary)
+            : [];
+          return {
+            statusCode: 200,
+            headers: legacyHeaders,
+            body: JSON.stringify({
+              success: true,
+              count: items.length,
+              data: items
+            })
+          };
+        }
+
+        const detailSrc = parsed.data;
+        if (!detailSrc || (detailSrc.is_active !== true && detailSrc.is_active !== 'TRUE')) {
+          return {
+            statusCode: 404,
+            headers: legacyHeaders,
+            body: JSON.stringify({
+              success: false,
+              error: 'NOT_FOUND',
+              message: 'Program bantuan tidak ditemukan atau sudah tidak aktif.'
+            })
+          };
+        }
+
+        const sanitizedDetail = Object.assign(sanitizeProgramSummary(detailSrc), {
+          recent_donors: sanitizeRecentDonors(detailSrc.recent_donors)
+        });
+        return {
+          statusCode: 200,
+          headers: legacyHeaders,
+          body: JSON.stringify({
+            success: true,
+            data: sanitizedDetail
+          })
+        };
+      }
+
+      let fetchOptions;
+      if (action === 'public_stats' && !isPost) {
+        fetchOptions = {
+          method: 'GET',
+          headers: {
+            'Accept': 'application/json'
+          }
+        };
+      } else {
+        let forwardBody = isPost ? (event.body || '{}') : JSON.stringify({
+          action: action,
+          bank: event.queryStringParameters?.bank || 'ALL',
+          status: event.queryStringParameters?.status || 'ALL',
+          limit: event.queryStringParameters?.limit || '100'
+        });
+
+        try {
+          const parsed = JSON.parse(forwardBody);
+          parsed.gateway_secret = upstreamSecret;
+          parsed.action = action;
+          forwardBody = JSON.stringify(parsed);
+        } catch (e) {}
+
+        fetchOptions = {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Webhook-Secret': upstreamSecret
+          },
+          body: forwardBody
+        };
+      }
 
       const response = await fetchFn(targetUrl.toString(), fetchOptions);
       const data = await response.text();
+
+      if (action === 'public_stats' && !isPost) {
+        let parsedStats;
+        try {
+          parsedStats = JSON.parse(data);
+        } catch (statsParseErr) {
+          return {
+            statusCode: 502,
+            headers: legacyHeaders,
+            body: JSON.stringify({
+              success: false,
+              error: 'BAD_GATEWAY',
+              message: 'Respons statistik publik dari Google Apps Script bukan JSON valid.'
+            })
+          };
+        }
+
+        if (!parsedStats || typeof parsedStats !== 'object' || response.status >= 500 || parsedStats.success === false) {
+          const upstreamErrStatus = Number(parsedStats && parsedStats.statusCode) || Number(response.status) || 502;
+          const safeStatus = (upstreamErrStatus >= 500 || !parsedStats) ? 502 : upstreamErrStatus;
+          return {
+            statusCode: safeStatus,
+            headers: legacyHeaders,
+            body: JSON.stringify({
+              success: false,
+              error: safeStatus === 502 ? 'BAD_GATEWAY' : ((parsedStats && parsedStats.error) || 'UPSTREAM_ERROR'),
+              message: (parsedStats && parsedStats.message) || 'Gagal mengambil statistik publik dari backend.'
+            })
+          };
+        }
+
+        if (response.status >= 400) {
+          return {
+            statusCode: 502,
+            headers: legacyHeaders,
+            body: JSON.stringify({
+              success: false,
+              error: 'BAD_GATEWAY',
+              message: 'Backend mengembalikan status HTTP error pada endpoint statistik publik.'
+            })
+          };
+        }
+
+        const src = (parsedStats.data && typeof parsedStats.data === 'object' && !Array.isArray(parsedStats.data))
+          ? parsedStats.data
+          : {};
+        const safeBank = {};
+        if (src.donations_by_bank && typeof src.donations_by_bank === 'object' && !Array.isArray(src.donations_by_bank)) {
+          for (const bk of Object.keys(src.donations_by_bank)) {
+            safeBank[String(bk)] = Number(src.donations_by_bank[bk]) || 0;
+          }
+        }
+        const sanitizedStats = {
+          organization: String(src.organization || ''),
+          environment: String(src.environment || ''),
+          updated_at: String(src.updated_at || ''),
+          total_accumulated_donations: Number(src.total_accumulated_donations) || 0,
+          donations_today: Number(src.donations_today) || 0,
+          total_incoming_transactions: Number(src.total_incoming_transactions) || 0,
+          donations_by_bank: safeBank,
+          verified_ratio: String(src.verified_ratio || '0 / 0')
+        };
+
+        return {
+          statusCode: 200,
+          headers: legacyHeaders,
+          body: JSON.stringify({
+            success: true,
+            data: sanitizedStats
+          })
+        };
+      }
 
       return {
         statusCode: response.status || 200,

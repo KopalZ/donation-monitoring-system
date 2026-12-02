@@ -99,8 +99,8 @@ const API = (function() {
     });
 
     return {
-      organization: 'Pengelola Beasiswa Ikatan Alumni UPI',
-      environment: 'TEST (Sandbox Uji Rekening Pribadi)',
+      organization: 'Platform Donasi Bantuan Pendidikan',
+      environment: 'TEST (Sandbox Uji Rekening)',
       timestamp: new Date().toISOString(),
       mode: 'demo',
       kpi: {
@@ -179,6 +179,80 @@ const API = (function() {
     if (data && data.error === 'UNAUTHORIZED') return 401;
     if (data && data.success === false) return 400;
     return httpStatus || 200;
+  }
+
+  /**
+   * Fetch Public Transparency Aggregate Stats (GET /api/public_stats, no auth required)
+   * Never fabricates live public stats from local mock/demo data.
+   */
+  async function fetchPublicStats() {
+    const config = getConfig();
+    const url = liveEndpoint(config, '/api/public_stats');
+
+    const resp = await fetch(url, {
+      method: 'GET',
+      headers: {
+        'Accept': 'application/json'
+      }
+    });
+    const json = await readJsonResponse(resp);
+
+    if (!resp.ok || !json.success || !json.data) {
+      throw new Error(liveErrorMessage(json, resp.status));
+    }
+
+    return json.data;
+  }
+
+  /**
+   * Fetch Public Scholarship/Education Programs Catalog (GET /api/programs, no auth required)
+   * Never returns mock/synthetic data on failure.
+   */
+  async function fetchPrograms() {
+    const config = getConfig();
+    const url = liveEndpoint(config, '/api/programs');
+
+    const resp = await fetch(url, {
+      method: 'GET',
+      headers: {
+        'Accept': 'application/json'
+      }
+    });
+    const json = await readJsonResponse(resp);
+
+    if (!resp.ok || !json.success || !Array.isArray(json.data)) {
+      throw new Error(liveErrorMessage(json, resp.status));
+    }
+
+    return json.data;
+  }
+
+  /**
+   * Fetch Public Program Detail by ID or Slug (GET /api/program_detail?id=..., no auth required)
+   * Never returns mock/synthetic data on failure.
+   */
+  async function fetchProgramDetail(programId) {
+    const cleanId = String(programId || '').trim();
+    if (!cleanId) {
+      throw new Error('ID program wajib disertakan.');
+    }
+
+    const config = getConfig();
+    const url = liveEndpoint(config, '/api/program_detail', { id: cleanId });
+
+    const resp = await fetch(url, {
+      method: 'GET',
+      headers: {
+        'Accept': 'application/json'
+      }
+    });
+    const json = await readJsonResponse(resp);
+
+    if (!resp.ok || !json.success || !json.data) {
+      throw new Error(liveErrorMessage(json, resp.status));
+    }
+
+    return json.data;
   }
 
   /**
@@ -279,8 +353,25 @@ const API = (function() {
     return txList;
   }
 
+  function requireLiveConfig(config) {
+    if (!config || !String(config.apiUrl || '').trim()) {
+      throw new Error('Mode LIVE membutuhkan URL Backend Netlify pada menu Akun & Integrasi.');
+    }
+    if (!String(config.secretKey || '').trim()) {
+      throw new Error('Mode LIVE membutuhkan Secret Key pada menu Akun & Integrasi.');
+    }
+  }
+
+  function liveHeaders(config) {
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'X-Webhook-Secret': String((config && config.secretKey) || '').trim()
+    };
+  }
+
   /**
-   * Submit Webhook Transaction
+   * Submit Webhook Transaction (khusus Simulator Pengelola -> /webhook/bank)
    */
   async function submitWebhookTransaction(payload) {
     const config = getConfig();
@@ -298,6 +389,17 @@ const API = (function() {
     });
     const data = await readJsonResponse(resp);
     return { status: deriveWebhookStatus(resp.status, data), data: data };
+  }
+
+  /**
+   * Record local demo transaction without touching /webhook/bank
+   */
+  async function recordLocalDemoTransaction(payload) {
+    const config = getConfig();
+    if (isLiveMode(config)) {
+      return { status: 400, data: { success: false, message: 'Hanya tersedia pada mode DEMO.' } };
+    }
+    return simulateLocalWebhook(payload);
   }
 
   /**
@@ -353,7 +455,7 @@ const API = (function() {
       received_at: new Date().toISOString(),
       transaction_type: type,
       amount: amt,
-      description: payload.description || 'Donasi Beasiswa IKA UPI',
+      description: payload.description || 'Donasi Bantuan Pendidikan',
       account_alias: `${payload.bank}-MOCK881`,
       source: 'WEBHOOK_SIMULATION',
       verification_status: 'UNVERIFIED',
@@ -372,6 +474,79 @@ const API = (function() {
         data: newTx
       }
     };
+  }
+
+  /**
+   * Fetch available MANUAL_BANK_TRANSFER channels (Public Read-Only).
+   * Returns empty list in DEMO or when no official destination accounts exist.
+   */
+  async function fetchAvailableBankChannels() {
+    const config = getConfig();
+    if (!isLiveMode(config)) {
+      return { success: true, count: 0, data: [] };
+    }
+
+    try {
+      const endpoint = liveEndpoint(config, '/api/donations/bank-channels');
+      const resp = await fetch(endpoint, {
+        method: 'GET',
+        headers: { 'Accept': 'application/json' }
+      });
+      const json = await readJsonResponse(resp);
+      if (!resp.ok || !json || json.success !== true || !Array.isArray(json.data)) {
+        return { success: false, count: 0, data: [] };
+      }
+      return {
+        success: true,
+        count: json.data.length,
+        data: json.data
+      };
+    } catch (e) {
+      return { success: false, count: 0, data: [] };
+    }
+  }
+
+  /**
+   * Create Manual Bank Transfer Order via public BFF (/api/donations/bank-order).
+   * Public flow without server credentials; never calls /webhook/bank.
+   */
+  async function createBankTransferOrder(payload) {
+    const config = getConfig();
+    if (!isLiveMode(config)) {
+      return {
+        success: false,
+        statusCode: 400,
+        error: 'BANK_CHANNEL_UNAVAILABLE',
+        message: 'Kanal Transfer Bank belum tersedia karena belum ada rekening tujuan resmi yang aktif.'
+      };
+    }
+
+    const bodyPayload = {
+      program_id: payload && payload.program_id ? String(payload.program_id).trim() : '',
+      amount: payload ? payload.amount : 0,
+      channel_code: payload && payload.channel_code ? String(payload.channel_code).trim().toUpperCase() : '',
+      donor_name: payload && payload.donor_name ? String(payload.donor_name).trim() : '',
+      donor_email: payload && payload.donor_email ? String(payload.donor_email).trim() : '',
+      donor_phone: payload && payload.donor_phone ? String(payload.donor_phone).trim() : '',
+      is_anonymous: Boolean(payload && payload.is_anonymous),
+      message_doa: payload && payload.message_doa ? String(payload.message_doa).trim() : '',
+      idempotency_key: payload && payload.idempotency_key ? String(payload.idempotency_key).trim() : ''
+    };
+
+    const endpoint = liveEndpoint(config, '/api/donations/bank-order');
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      },
+      body: JSON.stringify(bodyPayload)
+    });
+    const data = await readJsonResponse(resp);
+    if (data && typeof data === 'object' && data.statusCode === undefined) {
+      data.statusCode = resp.status;
+    }
+    return data;
   }
 
   /**
@@ -477,6 +652,140 @@ const API = (function() {
   }
 
   /**
+   * Manual Reconciliation Review Queue (V2 RBAC GET /api/v2/reconciliation/queue)
+   */
+  async function fetchReconciliationQueue(filters = {}) {
+    const config = getConfig();
+    if (!isLiveMode(config)) {
+      const items = localTransactions
+        .filter(t => t && (t.verification_status === 'NEEDS_REVIEW' || t.verification_status === 'AMBIGUOUS'))
+        .map(t => ({
+          transaction_id: t.transaction_id,
+          bank: t.bank,
+          transaction_date: t.transaction_date,
+          amount: Number(t.amount) || 0,
+          account_alias: t.account_alias || '-',
+          verification_status: t.verification_status,
+          review_status: t.verification_status === 'AMBIGUOUS' ? 'AMBIGUOUS' : 'NEEDS_REVIEW',
+          reason_message: 'Transaksi mode simulasi lokal yang menunggu tinjauan.',
+          candidate_count: 0
+        }));
+      const fStatus = String(filters.status || 'ALL').toUpperCase();
+      return fStatus === 'ALL' ? items : items.filter(i => i.review_status === fStatus);
+    }
+
+    const url = liveEndpoint(config, '/api/v2/reconciliation/queue', {
+      status: filters.status || 'ALL',
+      limit: filters.limit || 50
+    });
+    const resp = await fetch(url, {
+      method: 'GET',
+      credentials: 'include',
+      headers: { 'Accept': 'application/json' }
+    });
+    const json = await readJsonResponse(resp);
+    if (!resp.ok || !json.success) {
+      if (resp.status === 401 && typeof Auth !== 'undefined' && Auth.checkSession) {
+        Auth.checkSession();
+      }
+      throw new Error(liveErrorMessage(json, resp.status));
+    }
+    return Array.isArray(json.data) ? json.data : [];
+  }
+
+  /**
+   * Manual Reconciliation Candidate Detail (V2 RBAC GET /api/v2/reconciliation/detail)
+   */
+  async function fetchReconciliationDetail(transactionId) {
+    const txId = String(transactionId || '').trim();
+    if (!txId) throw new Error('transaction_id wajib diisi.');
+
+    const config = getConfig();
+    if (!isLiveMode(config)) {
+      const tx = localTransactions.find(t => t.transaction_id === txId);
+      if (!tx) throw new Error('Transaksi simulasi tidak ditemukan.');
+      return {
+        success: true,
+        transaction: {
+          transaction_id: tx.transaction_id,
+          bank: tx.bank,
+          transaction_date: tx.transaction_date,
+          amount: Number(tx.amount) || 0,
+          account_alias: tx.account_alias || '-',
+          verification_status: tx.verification_status,
+          review_status: tx.verification_status === 'AMBIGUOUS' ? 'AMBIGUOUS' : 'NEEDS_REVIEW',
+          reason_message: 'Detail transaksi simulasi lokal.'
+        },
+        candidates: []
+      };
+    }
+
+    const url = liveEndpoint(config, '/api/v2/reconciliation/detail', { transaction_id: txId });
+    const resp = await fetch(url, {
+      method: 'GET',
+      credentials: 'include',
+      headers: { 'Accept': 'application/json' }
+    });
+    const json = await readJsonResponse(resp);
+    if (!resp.ok || !json.success) {
+      if (resp.status === 401 && typeof Auth !== 'undefined' && Auth.checkSession) {
+        Auth.checkSession();
+      }
+      throw new Error(liveErrorMessage(json, resp.status));
+    }
+    return json;
+  }
+
+  /**
+   * Submit Manual Reconciliation Decision (V2 RBAC POST /api/v2/reconciliation/resolve)
+   */
+  async function resolveManualReconciliation(payload) {
+    const config = getConfig();
+    if (!isLiveMode(config)) {
+      const txId = String((payload && payload.transaction_id) || '').trim();
+      const decision = String((payload && payload.decision) || '').trim().toUpperCase();
+      const reason = String((payload && payload.reason) || '').trim();
+      if (!txId || !reason) {
+        throw new Error('transaction_id dan alasan keputusan wajib diisi.');
+      }
+      if (decision !== 'REJECT') {
+        throw new Error('Resolusi MATCH memerlukan backend LIVE untuk validasi order & AuditLogs.');
+      }
+      return await updateStatus(txId, 'REJECTED');
+    }
+
+    const url = liveEndpoint(config, '/api/v2/reconciliation/resolve');
+    const bodyPayload = {
+      transaction_id: String((payload && payload.transaction_id) || '').trim(),
+      decision: String((payload && payload.decision) || '').trim().toUpperCase(),
+      payment_id: String((payload && payload.payment_id) || '').trim(),
+      reason: String((payload && payload.reason) || '').trim(),
+      proof_reference: String((payload && payload.proof_reference) || '').trim(),
+      allow_period_exception: Boolean(payload && payload.allow_period_exception),
+      period_exception_reason: String((payload && payload.period_exception_reason) || '').trim()
+    };
+
+    const resp = await fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+        'Accept': 'application/json'
+      },
+      body: JSON.stringify(bodyPayload)
+    });
+    const json = await readJsonResponse(resp);
+    if (!resp.ok || json.success === false) {
+      if (resp.status === 401 && typeof Auth !== 'undefined' && Auth.checkSession) {
+        Auth.checkSession();
+      }
+      throw new Error(liveErrorMessage(json, resp.status));
+    }
+    return json;
+  }
+
+  /**
    * Reset local simulation data to defaults
    */
   function resetLocalData() {
@@ -488,9 +797,18 @@ const API = (function() {
   return {
     getConfig,
     saveConfig,
+    fetchPublicStats,
+    fetchPrograms,
+    fetchProgramDetail,
     fetchSummary,
     fetchTransactions,
+    fetchReconciliationQueue,
+    fetchReconciliationDetail,
+    resolveManualReconciliation,
     submitWebhookTransaction,
+    recordLocalDemoTransaction,
+    fetchAvailableBankChannels,
+    createBankTransferOrder,
     createDonationOrder,
     checkDonationStatus,
     updateStatus,

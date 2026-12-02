@@ -1,7 +1,7 @@
 /**
  * ============================================================================
  * DONATION MONITORING & TRANSPARENCY SYSTEM
- * Pengelola Beasiswa Ikatan Alumni UPI (IKA UPI)
+ * Platform Donasi Bantuan Pendidikan
  * 
  * auth.js - Frontend Authentication & RBAC Session Manager (Milestone 3.3B)
  * 

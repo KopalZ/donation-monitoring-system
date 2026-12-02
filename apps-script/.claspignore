@@ -1,0 +1,7 @@
+**/**
+!appsscript.json
+!*.gs
+.netlify/**
+.clasp.json
+.claspignore
+.gitignore

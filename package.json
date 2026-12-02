@@ -4,7 +4,7 @@
   "description": "Donation Monitoring & Transparency System - Pengelola Beasiswa Ikatan Alumni UPI",
   "main": "frontend/index.html",
   "scripts": {
-    "test": "node tests/run_tests.js && node tests/test_deduplication.js && node tests/test_full_pipeline.js && node tests/verify_real_fixtures.js && node tests/test_donation_ui.js && node tests/test_milestone_2_1.js && node tests/test_program_service.js && node tests/test_donation_order_service.js && node tests/test_user_service.js && node tests/test_auth_gateway.js && node tests/test_frontend_auth.js && node tests/test_milestone_3_4_1.js && node tests/test_milestone_3_5_4.js && node tests/test_milestone_3_5_4c.js && node tests/test_midtrans_webhook.js && node tests/test_midtrans_end_to_end.js"
+    "test": "node tests/run_tests.js && node tests/test_deduplication.js && node tests/test_full_pipeline.js && node tests/verify_real_fixtures.js && node tests/test_donation_ui.js && node tests/test_milestone_2_1.js && node tests/test_program_service.js && node tests/test_donation_order_service.js && node tests/test_user_service.js && node tests/test_auth_gateway.js && node tests/test_frontend_auth.js && node tests/test_milestone_3_4_1.js && node tests/test_milestone_3_5_4.js && node tests/test_milestone_3_5_4c.js && node tests/test_midtrans_webhook.js && node tests/test_midtrans_end_to_end.js && node tests/test_bank_order_bff.js && node tests/test_reconciliation_core.js && node tests/test_reconciliation_commit.js && node tests/test_manual_reconciliation.js && node tests/test_sprint_3_3_3_5.js && node tests/test_sprint_3_3_3_8.js && node tests/test_sprint_3_3_3_10.js && node tests/test_sprint_3_3_3_12.js"
   },
   "keywords": [
     "donation-monitoring",
