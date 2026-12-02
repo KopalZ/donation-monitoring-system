@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Donation Monitoring & Transparency System — Beasiswa IKA UPI</title>
-  <meta name="description" content="Sistem Pemantauan dan Transparansi Donasi Beasiswa Alumni UPI dengan Integrasi Notifikasi Bank BCA, Mandiri, BNI, BRI, BSI, Bank Jago dan Google Sheets">
+  <title>Platform Transparansi & Monitoring Donasi Pendidikan</title>
+  <meta name="description" content="Platform donasi bantuan pendidikan yang transparan dengan pemantauan mutasi multi-bank, pembayaran daring, dan laporan publik.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -24,23 +24,47 @@
       <div class="sidebar-header">
         <div class="brand-icon">🎓</div>
         <div>
-          <div class="brand-title">BEASISWA IKA UPI</div>
-          <div class="brand-subtitle">Donation Monitoring</div>
+          <div class="brand-title">DONASI PENDIDIKAN</div>
+          <div class="brand-subtitle">Transparansi Bantuan</div>
         </div>
       </div>
 
       <nav class="sidebar-nav">
-        <a href="#" class="nav-item active" data-tab="overview" data-permission="VIEW_FINANCIAL_SUMMARY">
+        <div class="nav-group-label">Layanan Publik</div>
+        <a href="#" class="nav-item active" data-tab="home">
+          <span class="nav-icon">🏠</span>
+          <span>Beranda</span>
+        </a>
+        <a href="#" class="nav-item" data-tab="programs">
+          <span class="nav-icon">📚</span>
+          <span>Program Bantuan</span>
+        </a>
+        <a href="#" class="nav-item" data-tab="transparency">
           <span class="nav-icon">📊</span>
-          <span>Ringkasan Eksekutif</span>
+          <span>Transparansi Dana</span>
         </a>
         <a href="#" class="nav-item" data-tab="donation">
           <span class="nav-icon">💝</span>
-          <span>Donasi & Simulasi</span>
+          <span>Donasi</span>
+        </a>
+        <a href="#" class="nav-item" data-tab="check-status">
+          <span class="nav-icon">🔎</span>
+          <span>Cek Status Donasi</span>
+        </a>
+
+        <div class="nav-divider"></div>
+        <div class="nav-group-label">Portal Pengelola</div>
+        <a href="#" class="nav-item" data-tab="overview" data-permission="VIEW_FINANCIAL_SUMMARY">
+          <span class="nav-icon">📈</span>
+          <span>Ringkasan Eksekutif</span>
         </a>
         <a href="#" class="nav-item" data-tab="transactions" data-permission="VIEW_TRANSACTIONS">
           <span class="nav-icon">📑</span>
           <span>Buku Besar Transaksi</span>
+        </a>
+        <a href="#" class="nav-item" data-tab="reconciliation" data-permission="RECONCILE_MUTATION">
+          <span class="nav-icon">⚖️</span>
+          <span>Review Queue Rekonsiliasi</span>
         </a>
         <a href="#" class="nav-item" data-tab="simulator">
           <span class="nav-icon">🧪</span>
@@ -54,7 +78,7 @@
 
       <div class="sidebar-footer">
         <div class="sys-info">
-          <span>🔒 Transparansi Finansial v1.0</span>
+          <span>🔒 Transparansi Dana Pendidikan</span>
         </div>
       </div>
     </aside>
@@ -67,8 +91,8 @@
         <div class="topbar-left">
           <button class="menu-toggle-btn" id="mobileMenuBtn" aria-label="Toggle menu">☰</button>
           <div class="page-headline">
-            <h1>Sistem Monitoring Donasi Alumni</h1>
-            <p>Pengelola Beasiswa Ikatan Alumni Universitas Pendidikan Indonesia</p>
+            <h1>Platform Donasi Bantuan Pendidikan</h1>
+            <p>Transparansi Penyaluran & Pemantauan Dana Pendidikan</p>
           </div>
         </div>
 
@@ -87,8 +111,10 @@
             <div id="authLoadingIndicator" class="auth-loading hidden">
               <span class="auth-spinner">⏳</span> Memeriksa sesi...
             </div>
-            <div id="authUnauthenticated" class="auth-logged-out hidden">
-              <span class="auth-gate-hint">🔒 Menunggu sesi login…</span>
+            <div id="authUnauthenticated" class="auth-logged-out">
+              <button type="button" class="btn-outline btn-manager-login" id="btnManagerLogin" onclick="App.showLoginGate()">
+                🔐 Masuk Pengelola
+              </button>
             </div>
             <div id="authAuthenticated" class="auth-logged-in hidden">
               <div class="user-profile-badge">
@@ -113,31 +139,335 @@
 
       <!-- Content Body -->
       <main class="content-body">
+
+        <!-- PUBLIC SECTION 0: LANDING PAGE (BERANDA) -->
+        <section id="section-home" class="view-section">
+          <div class="hero-banner">
+            <div class="hero-content">
+              <span class="hero-pill">🎓 Platform Donasi Bantuan Pendidikan Terbuka</span>
+              <h2>Bersama Membuka Akses Pendidikan yang Layak dan Transparan</h2>
+              <p>
+                Salurkan dukungan pendidikan secara langsung melalui transfer bank maupun pembayaran digital,
+                dengan pencatatan mutasi terstruktur dan keterbukaan laporan publik yang dapat dipantau siapa saja.
+              </p>
+              <div class="hero-actions">
+                <button type="button" class="btn-primary btn-hero-primary" onclick="App.switchTab('programs')">
+                  📚 Lihat Program Bantuan
+                </button>
+                <button type="button" class="btn-hero-secondary" onclick="App.switchTab('donation')">
+                  💝 Donasi Sekarang
+                </button>
+                <button type="button" class="btn-hero-link" onclick="App.switchTab('transparency')">
+                  📊 Transparansi Penggunaan Dana →
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="public-section-block">
+            <div class="public-section-header">
+              <h3>Tujuan Platform</h3>
+              <p>Mendukung keberlanjutan belajar pelajar dan mahasiswa melalui tata kelola dana yang akuntabel.</p>
+            </div>
+            <div class="public-grid-3">
+              <div class="card public-feature-card">
+                <div class="feature-icon">🎯</div>
+                <h4>Tepat Sasaran</h4>
+                <p>Menghubungkan donatur publik dengan program bantuan pendidikan seperti beasiswa, biaya kuliah, dan perlengkapan belajar.</p>
+              </div>
+              <div class="card public-feature-card">
+                <div class="feature-icon">🏦</div>
+                <h4>Multi-Kanal Pembayaran</h4>
+                <p>Mendukung kanal Transfer Bank terverifikasi mutasi maupun gateway pembayaran daring tanpa mewajibkan login donatur.</p>
+              </div>
+              <div class="card public-feature-card">
+                <div class="feature-icon">🛡️</div>
+                <h4>Akuntabilitas Terbuka</h4>
+                <p>Setiap mutasi masuk dan keluar melalui pencatatan audit dan rekonsiliasi pengelola sebelum dipublikasikan secara agregat.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="public-section-block">
+            <div class="public-section-header">
+              <h3>Cara Kerja Donasi</h3>
+              <p>Alur penyaluran donasi dari donatur hingga tercatat dalam laporan transparansi.</p>
+            </div>
+            <div class="public-steps-grid">
+              <div class="card step-card">
+                <span class="step-num">1</span>
+                <h4>Pilih Program Bantuan</h4>
+                <p>Tentukan fokus bantuan pendidikan yang ingin Anda dukung melalui daftar program tersedia.</p>
+              </div>
+              <div class="card step-card">
+                <span class="step-num">2</span>
+                <h4>Pilih Metode Pembayaran</h4>
+                <p>Gunakan Transfer Bank atau pembayaran instan (QRIS, e-Wallet, VA) melalui formulir donasi.</p>
+              </div>
+              <div class="card step-card">
+                <span class="step-num">3</span>
+                <h4>Konfirmasi & Rekonsiliasi</h4>
+                <p>Sistem memverifikasi notifikasi pembayaran dan mencocokkan mutasi masuk secara tercatat.</p>
+              </div>
+              <div class="card step-card">
+                <span class="step-num">4</span>
+                <h4>Pantau Transparansi</h4>
+                <p>Dana terverifikasi tampil secara agregat pada halaman Transparansi Dana tanpa membocorkan data sensitif donatur.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="public-section-block">
+            <div class="public-section-header public-section-row">
+              <div>
+                <h3>Program Bantuan Pendidikan</h3>
+                <p>Lihat daftar program aktif, target dana, dan progres penghimpunan secara langsung di halaman Program Bantuan.</p>
+              </div>
+              <button type="button" class="btn-outline" onclick="App.switchTab('programs')">Buka Daftar Program →</button>
+            </div>
+            <div class="public-grid-3">
+              <div class="card program-preview-card">
+                <span class="badge badge-unverified">Kategori Pendidikan</span>
+                <h4>Beasiswa Pendidikan Berkelanjutan</h4>
+                <p>Dukungan biaya pendidikan berkala bagi pelajar dan mahasiswa yang membutuhkan akses keberlanjutan studi.</p>
+                <div class="program-preview-meta">Cek target &amp; progres resmi di menu Program Bantuan.</div>
+              </div>
+              <div class="card program-preview-card">
+                <span class="badge badge-unverified">Kategori Pendidikan</span>
+                <h4>Bantuan Biaya Kuliah / SPP</h4>
+                <p>Dukungan administrasi akademik untuk mencegah kendala studi akibat keterbatasan biaya mendesak.</p>
+                <div class="program-preview-meta">Cek target &amp; progres resmi di menu Program Bantuan.</div>
+              </div>
+              <div class="card program-preview-card">
+                <span class="badge badge-unverified">Kategori Pendidikan</span>
+                <h4>Sarana &amp; Perlengkapan Belajar</h4>
+                <p>Pengadaan buku ajar, perangkat belajar, dan kebutuhan penunjang pendidikan bagi peserta didik.</p>
+                <div class="program-preview-meta">Cek target &amp; progres resmi di menu Program Bantuan.</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card transparency-cta-card">
+            <div>
+              <h3>📊 Keterbukaan &amp; Transparansi Penggunaan Dana</h3>
+              <p>Lihat ringkasan agregat dana yang telah dikonfirmasi oleh sistem langsung dari layanan statistik publik.</p>
+            </div>
+            <div class="hero-actions">
+              <button type="button" class="btn-primary" onclick="App.switchTab('transparency')">Buka Transparansi Dana</button>
+              <button type="button" class="btn-outline" onclick="App.switchTab('check-status')">Cek Status Donasi</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- PUBLIC SECTION 1: PROGRAM BANTUAN (DYNAMIC CATALOG) -->
+        <section id="section-programs" class="view-section hidden">
+          <div class="card" style="margin-bottom: 20px;">
+            <div class="card-header" style="margin-bottom: 12px;">
+              <div>
+                <h3 class="card-title">📚 Daftar Program Bantuan Pendidikan</h3>
+                <div class="card-subtitle">Program aktif beserta target dana dan progres pengumpulan dari layanan katalog publik (<code>/api/programs</code>).</div>
+              </div>
+              <button type="button" class="btn-outline" id="btnReloadPrograms" onclick="App.loadProgramsCatalog()">🔄 Muat Ulang</button>
+            </div>
+            <div id="programsStatusBanner" class="transparency-notice notice-loading">
+              Memuat daftar program bantuan pendidikan...
+            </div>
+          </div>
+
+          <div id="programsEmptyState" class="card empty-state hidden">
+            Belum ada program bantuan aktif yang tersedia saat ini.
+          </div>
+
+          <div id="programsCatalogGrid" class="public-grid-3">
+            <!-- Populated dynamically from GET /api/programs -->
+          </div>
+        </section>
+
+        <!-- PUBLIC SECTION 1B: DETAIL PROGRAM BANTUAN -->
+        <section id="section-program-detail" class="view-section hidden">
+          <div style="margin-bottom: 16px;">
+            <button type="button" class="btn-outline" id="btnBackToPrograms" onclick="App.switchTab('programs')">
+              ← Kembali ke Daftar Program
+            </button>
+          </div>
+
+          <div id="programDetailStatusBanner" class="transparency-notice notice-loading hidden" style="margin-bottom: 16px;">
+            Memuat detail program...
+          </div>
+
+          <div id="programDetailContent" class="hidden">
+            <div class="card program-detail-hero">
+              <div class="program-detail-meta-row">
+                <span class="badge badge-unverified" id="detailProgramCategory">Pendidikan</span>
+                <span class="badge badge-verified" id="detailProgramStatus">Aktif</span>
+                <span class="mono-code" id="detailProgramCode">-</span>
+              </div>
+              <h2 id="detailProgramTitle" class="program-detail-title">-</h2>
+              <p id="detailProgramDescription" class="program-detail-desc">-</p>
+
+              <div class="program-progress-box">
+                <div class="program-progress-stats">
+                  <div>
+                    <div class="kpi-label">Dana Terkumpul</div>
+                    <div class="program-stat-value" id="detailCollectedAmount">Rp 0</div>
+                  </div>
+                  <div>
+                    <div class="kpi-label">Target Dana</div>
+                    <div class="program-stat-value" id="detailTargetAmount">Rp 0</div>
+                  </div>
+                  <div>
+                    <div class="kpi-label">Progres</div>
+                    <div class="program-stat-value" id="detailProgressPercent">0%</div>
+                  </div>
+                </div>
+                <div class="progress-track" aria-label="Progres pengumpulan dana">
+                  <div class="progress-fill" id="detailProgressBarFill" style="width: 0%;"></div>
+                </div>
+                <div class="program-period-text" id="detailProgramPeriod">Periode: -</div>
+              </div>
+
+              <div class="program-detail-actions">
+                <button type="button" class="btn-primary btn-donate-program" id="btnDonateToProgram" onclick="App.donateToSelectedProgram()">
+                  💝 Donasi ke Program Ini
+                </button>
+              </div>
+            </div>
+
+            <div class="card" style="margin-top: 20px;">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">🤝 Dukungan Donatur Terbaru</h3>
+                  <div class="card-subtitle">Hanya menampilkan nama tampilan (atau Anonim), nominal, waktu relatif, dan doa yang disetujui publik tanpa data pribadi.</div>
+                </div>
+              </div>
+              <div id="detailRecentDonorsList" class="recent-donors-list">
+                <div class="empty-state">Belum ada donasi terkonfirmasi untuk program ini.</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- PUBLIC SECTION 2: TRANSPARANSI DANA PUBLIK (/api/public_stats) -->
+        <section id="section-transparency" class="view-section hidden">
+          <div class="card" style="margin-bottom: 20px;">
+            <div class="card-header" style="margin-bottom: 12px;">
+              <div>
+                <h3 class="card-title">📊 Dashboard Transparansi Dana Publik</h3>
+                <div class="card-subtitle">Statistik agregat publik tanpa data sensitif donatur. Hanya menampilkan data nyata dari backend terhubung.</div>
+              </div>
+              <button type="button" class="btn-outline" id="btnReloadPublicStats" onclick="App.loadPublicTransparency()">🔄 Muat Ulang</button>
+            </div>
+            <div id="publicTransparencyNotice" class="transparency-notice notice-loading">
+              Memeriksa ketersediaan data statistik publik dari server...
+            </div>
+            <div id="publicStatsMeta" class="card-subtitle" style="margin-top: 8px;">Pembaruan terakhir: —</div>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi-card kpi-blue">
+              <div>
+                <div class="kpi-label">Total Donasi Terkumpul</div>
+                <div class="kpi-value" id="pubTotalAccumulated">—</div>
+                <div class="kpi-sub">Agregat donasi terverifikasi</div>
+              </div>
+              <div class="kpi-icon-wrap">💰</div>
+            </div>
+
+            <div class="kpi-card kpi-green">
+              <div>
+                <div class="kpi-label">Donasi Diterima Hari Ini</div>
+                <div class="kpi-value" id="pubDonationsToday">—</div>
+                <div class="kpi-sub">Catatan hari berjalan</div>
+              </div>
+              <div class="kpi-icon-wrap">📈</div>
+            </div>
+
+            <div class="kpi-card kpi-amber">
+              <div>
+                <div class="kpi-label">Total Transaksi Masuk</div>
+                <div class="kpi-value" id="pubIncomingCount">—</div>
+                <div class="kpi-sub">Frekuensi mutasi masuk</div>
+              </div>
+              <div class="kpi-icon-wrap">🧾</div>
+            </div>
+
+            <div class="kpi-card kpi-purple">
+              <div>
+                <div class="kpi-label">Rasio Terverifikasi</div>
+                <div class="kpi-value" id="pubVerifiedRatio">—</div>
+                <div class="kpi-sub">Transaksi terverifikasi / total</div>
+              </div>
+              <div class="kpi-icon-wrap">🛡️</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">🏦 Distribusi Dana per Kanal Pembayaran</h3>
+                <div class="card-subtitle">Ditampilkan hanya jika backend statistik publik merespons dengan data valid.</div>
+              </div>
+            </div>
+            <div id="publicChartEmptyState" class="empty-state">
+              Menunggu data statistik publik nyata dari backend. Data simulasi lokal tidak ditampilkan di halaman transparansi publik.
+            </div>
+            <div class="chart-wrapper hidden" id="publicChartWrapper">
+              <canvas id="publicBankChartCanvas"></canvas>
+            </div>
+          </div>
+        </section>
+
+        <!-- PUBLIC SECTION 3: CEK STATUS DONASI -->
+        <section id="section-check-status" class="view-section hidden">
+          <div class="card check-status-card">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">🔎 Cek Status Donasi</h3>
+                <div class="card-subtitle">Periksa status pesanan donasi menggunakan Order ID (contoh: <code>INV-...</code>).</div>
+              </div>
+              <span class="placeholder-badge">Lookup Lengkap Hadir di Sprint 3.3</span>
+            </div>
+
+            <div class="check-status-form">
+              <input type="text" id="checkOrderIdInput" class="form-input" placeholder="Masukkan Order ID (mis. INV-20261125-12345)">
+              <button type="button" class="btn-primary" id="btnCheckOrderStatus" onclick="App.checkPublicDonationStatus()">Cek Status</button>
+            </div>
+            <p class="tab-helper-text" style="margin-top: 8px;">
+              ℹ️ Pada Sprint 3.1, pengecekan terhubung ke status pesanan Midtrans / riwayat simulasi lokal. Pencarian invoice Transfer Bank lintas kanal akan disempurnakan pada Sprint 3.3.
+            </p>
+            <div id="checkStatusResultBox" class="check-status-result empty-state">
+              Masukkan Order ID untuk melihat status terbaru transaksi Anda.
+            </div>
+          </div>
+        </section>
         
-        <!-- SECTION: LOGIN GATE (first load / logged out) -->
+        <!-- SECTION: LOGIN GATE (Manager Sign-In) -->
         <section id="section-login" class="view-section login-gate hidden">
           <div class="login-gate-card">
             <div class="login-gate-brand">🎓</div>
-            <h2>Sistem Monitoring Donasi Alumni</h2>
-            <p class="login-gate-subtitle">Pengelola Beasiswa Ikatan Alumni Universitas Pendidikan Indonesia</p>
+            <h2>Portal Pengelola Donasi Pendidikan</h2>
+            <p class="login-gate-subtitle">Akses Khusus Pengelola, Bendahara, Eksekutif, dan Administrator</p>
             <div class="login-gate-divider"></div>
             <p class="login-gate-label">Masuk sebagai Pengelola</p>
             <div id="googleSignInBtnContainer"></div>
             <div class="login-gate-hint" id="loginGateHint">Gunakan akun Google resmi yang telah ditetapkan role oleh administrator.</div>
             <div class="login-gate-or">atau</div>
             <button type="button" class="btn-public-donor" id="btnPublicDonor" onclick="App.enterPublicDonorMode()">
-              💝 Lanjut sebagai Donatur Publik
+              💝 Lanjut ke Formulir Donasi Publik
+            </button>
+            <button type="button" class="btn-outline" style="width: 100%; margin-top: 10px;" onclick="App.switchTab('home')">
+              ← Kembali ke Beranda Publik
             </button>
             <p class="login-gate-note">
-              Donatur dapat langsung memberikan donasi tanpa login.<br>
-              Akses penuh ke dasbor internal memerlukan akun Google yang telah ditetapkan role (DONOR / TREASURER / EXECUTIVE / ADMIN).
+              Donatur publik dapat menjelajahi Beranda, Program Bantuan, Transparansi Dana, dan Formulir Donasi tanpa login.<br>
+              Dasbor internal memerlukan akun Google dengan role resmi (DONOR / TREASURER / EXECUTIVE / ADMIN).
             </p>
           </div>
-          <div class="login-gate-footer">🔒 Transparansi Finansial Beasiswa IKA UPI — Akses Terproteksi</div>
+          <div class="login-gate-footer">🔒 Platform Transparansi Donasi Pendidikan — Akses Pengelola Terproteksi</div>
         </section>
 
         <!-- SECTION 1: OVERVIEW & ANALYTICS -->
-        <section id="section-overview" class="view-section">
+        <section id="section-overview" class="view-section hidden">
           
           <!-- KPI Stats Grid -->
           <div class="kpi-grid">
@@ -258,12 +588,24 @@
             <div class="card donation-form-card">
               <div class="card-header">
                 <div>
-                  <h3 class="card-title">💝 Formulir Donasi Beasiswa</h3>
+                  <h3 class="card-title">💝 Formulir Donasi Pendidikan</h3>
                   <div class="card-subtitle">Isi data donatur dan nominal donasi. Tidak perlu menulis JSON.</div>
                 </div>
               </div>
 
               <form id="donationForm" novalidate>
+                <input type="hidden" id="donationProgramId" value="">
+                <div class="form-group">
+                  <label for="programSelect">Program Bantuan Tujuan <span class="required-mark">*</span></label>
+                  <select id="programSelect" class="form-select donation-input">
+                    <option value="">-- Pilih Program Bantuan (dari katalog) --</option>
+                  </select>
+                  <div id="selectedProgramBanner" class="selected-program-banner hidden">
+                    Program terpilih: <strong id="selectedProgramLabel">-</strong>
+                  </div>
+                  <div class="field-error" id="errorDonationProgram"></div>
+                </div>
+
                 <div class="form-group">
                   <label for="donorName">Nama Donatur <span class="required-mark">*</span></label>
                   <input
@@ -273,6 +615,10 @@
                     maxlength="80"
                     placeholder="Contoh: Ahmad Fauzi"
                     autocomplete="name">
+                  <label style="display:flex; align-items:center; gap:8px; margin-top:8px; font-size:13px; color:#475569; cursor:pointer;">
+                    <input type="checkbox" id="donorAnonymous">
+                    <span>Sembunyikan nama saya sebagai <strong>Donatur Anonim</strong> di daftar publik</span>
+                  </label>
                   <div class="field-error" id="errorDonorName"></div>
                 </div>
 
@@ -298,15 +644,53 @@
                 </div>
 
                 <div class="form-group">
-                  <label for="paymentMethod">Metode Pembayaran <span class="required-mark">*</span></label>
-                  <select id="paymentMethod" class="form-select donation-input">
-                    <option value="MIDTRANS" selected>Midtrans Sandbox (QRIS, GoPay, VA, Kartu Kredit)</option>
-                    <option value="BCA">BCA (Simulasi Bank)</option>
-                    <option value="MANDIRI">Mandiri (Simulasi Bank)</option>
-                    <option value="BNI">BNI (Simulasi Bank)</option>
-                    <option value="BRI">BRI (Simulasi Bank)</option>
-                    <option value="BSI">BSI (Simulasi Bank)</option>
-                    <option value="JAGO">Bank Jago (Simulasi Bank)</option>
+                  <label class="form-label">Metode Pembayaran <span class="required-mark">*</span></label>
+
+                  <!-- Dual-Payment Channel Tabs -->
+                  <div class="payment-tabs-nav" id="paymentTabsNav" role="tablist">
+                    <button type="button" class="payment-tab-btn active" id="tabBtnBank" data-channel="BANK" role="tab" aria-selected="true" aria-controls="tabContentBank">
+                      🏦 Transfer Bank (Simulasi Langsung)
+                    </button>
+                    <button type="button" class="payment-tab-btn" id="tabBtnMidtrans" data-channel="MIDTRANS" role="tab" aria-selected="false" aria-controls="tabContentMidtrans">
+                      ⚡ Midtrans Sandbox (Snap Popup)
+                    </button>
+                  </div>
+
+                  <!-- Tab 1: Transfer Bank Channel (Default Active) -->
+                  <div class="payment-tab-content active" id="tabContentBank" role="tabpanel">
+                    <label for="bankSelect" class="tab-content-label">Pilih Rekening Bank Tujuan:</label>
+                    <select id="bankSelect" class="form-select donation-input" disabled>
+                      <option value="">Belum ada kanal Transfer Bank aktif</option>
+                    </select>
+                    <p class="tab-helper-text" id="bankChannelUnavailableNotice">
+                      ℹ️ Kanal Transfer Bank belum tersedia saat ini karena rekening tujuan resmi belum diaktifkan. Silakan pilih tab <strong>Midtrans Sandbox</strong> untuk berdonasi.
+                    </p>
+                  </div>
+
+                  <!-- Tab 2: Midtrans Sandbox Channel -->
+                  <div class="payment-tab-content" id="tabContentMidtrans" role="tabpanel" style="display: none;">
+                    <div class="midtrans-channel-card">
+                      <div class="midtrans-badges-row">
+                        <span class="pay-badge">📱 QRIS</span>
+                        <span class="pay-badge">💚 GoPay</span>
+                        <span class="pay-badge">💳 Virtual Account</span>
+                        <span class="pay-badge">🔒 Kartu Kredit</span>
+                      </div>
+                      <p class="tab-helper-text">
+                        ℹ️ Jalur Midtrans Sandbox: Anda akan diarahkan ke popup Snap Sandbox. Transaksi tetap berstatus <strong>PENDING</strong> sampai pembayaran diselesaikan.
+                      </p>
+                    </div>
+                  </div>
+
+                  <!-- Synced Select Element for Backward Compatibility -->
+                  <select id="paymentMethod" class="form-select donation-input" style="display: none;" aria-hidden="true">
+                    <option value="BCA" selected>BCA</option>
+                    <option value="MANDIRI">Mandiri</option>
+                    <option value="BNI">BNI</option>
+                    <option value="BRI">BRI</option>
+                    <option value="BSI">BSI</option>
+                    <option value="JAGO">Bank Jago</option>
+                    <option value="MIDTRANS">Midtrans</option>
                   </select>
                   <div class="field-error" id="errorPaymentMethod"></div>
                 </div>
@@ -340,7 +724,7 @@
                     class="form-input donation-textarea"
                     maxlength="200"
                     rows="3"
-                    placeholder="Tulis pesan atau doa untuk mahasiswa penerima beasiswa..."></textarea>
+                    placeholder="Tulis pesan atau doa untuk penerima bantuan pendidikan..."></textarea>
                   <div class="char-counter" id="messageCounter">0 / 200</div>
                   <div class="field-error" id="errorDonationMessage"></div>
                 </div>
@@ -467,6 +851,91 @@
                   <!-- Populated dynamically -->
                 </tbody>
               </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- SECTION 2B: MANUAL RECONCILIATION REVIEW QUEUE (TREASURER / ADMIN) -->
+        <section id="section-reconciliation" class="view-section hidden">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">⚖️ Review Queue Rekonsiliasi Manual</h3>
+                <div class="card-subtitle">Antrean mutasi NEEDS_REVIEW &amp; AMBIGUOUS untuk validasi dan keputusan Bendahara/Admin</div>
+              </div>
+              <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                <select id="reconQueueStatusFilter" class="form-select" onchange="App.loadReconciliationQueue()">
+                  <option value="ALL">Semua Antrean (NEEDS_REVIEW &amp; AMBIGUOUS)</option>
+                  <option value="NEEDS_REVIEW">NEEDS_REVIEW</option>
+                  <option value="AMBIGUOUS">AMBIGUOUS</option>
+                </select>
+                <button type="button" class="btn-outline" id="btnRefreshReconQueue" onclick="App.loadReconciliationQueue()">
+                  🔄 Muat Ulang Antrean
+                </button>
+              </div>
+            </div>
+
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Bank</th>
+                    <th>ID Transaksi</th>
+                    <th>Tanggal</th>
+                    <th class="text-right">Nominal (IDR)</th>
+                    <th>Status Review</th>
+                    <th>Alasan Review</th>
+                    <th class="text-center">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="reconQueueBody">
+                  <tr><td colspan="7" class="empty-state">Buka tab ini untuk memuat antrean rekonsiliasi manual.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card hidden" id="manualReconDetailPanel" style="margin-top: 20px;">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">🔎 Detail Kandidat &amp; Keputusan Rekonsiliasi</h3>
+                <div class="card-subtitle">Informasi telah disanitasi tanpa menampilkan rekening penuh atau data pribadi donatur</div>
+              </div>
+              <button type="button" class="btn-outline" onclick="App.closeManualReconDetail()">Tutup Detail</button>
+            </div>
+
+            <div id="manualReconTxSummary" class="parsed-card" style="margin-bottom: 16px;"></div>
+
+            <div class="form-group">
+              <label><strong>Daftar Kandidat Payment Terkait:</strong></label>
+              <div id="manualReconCandidateList" style="margin-top: 8px;"></div>
+            </div>
+
+            <div class="form-group">
+              <label for="manualReconProofRef">Referensi Bukti Mutasi Bank (wajib untuk kasus bukti/ambigu):</label>
+              <input type="text" id="manualReconProofRef" class="form-input" style="width:100%;" placeholder="Contoh: REF-MUTASI-BRI-20261125-01">
+            </div>
+
+            <div class="form-group" id="manualReconPeriodExceptionGroup" style="display:none;">
+              <label class="confirm-checkbox" style="margin-bottom: 6px;">
+                <input type="checkbox" id="manualReconAllowPeriodEx">
+                <span>Aktifkan pengecualian periode kedaluwarsa (tercatat di AuditLogs)</span>
+              </label>
+              <input type="text" id="manualReconPeriodExReason" class="form-input" style="width:100%;" placeholder="Alasan pengecualian periode (min 5 karakter)...">
+            </div>
+
+            <div class="form-group">
+              <label for="manualReconReason">Alasan Keputusan (Wajib):</label>
+              <textarea id="manualReconReason" class="code-editor" style="height: 80px;" placeholder="Tuliskan alasan verifikasi MATCH atau REJECT..."></textarea>
+            </div>
+
+            <div style="display:flex; gap:12px; flex-wrap:wrap; margin-top: 12px;">
+              <button type="button" class="btn-primary" id="btnManualReconMatch" onclick="App.submitManualReconciliation('MATCH')">
+                ✅ Konfirmasi MATCH
+              </button>
+              <button type="button" class="btn-danger" id="btnManualReconReject" onclick="App.submitManualReconciliation('REJECT')">
+                ❌ Konfirmasi REJECT
+              </button>
             </div>
           </div>
         </section>
@@ -755,7 +1224,7 @@
       </div>
       <div class="modal-body" style="padding: 20px;">
         <div style="text-align: center; margin-bottom: 16px;">
-          <div style="font-size: 13px; color: #64748B;">Pesanan Donasi Beasiswa</div>
+          <div style="font-size: 13px; color: #64748B;">Pesanan Donasi Pendidikan</div>
           <div style="font-size: 24px; font-weight: 700; color: #0F172A;" id="snapModalAmount">Rp 0</div>
           <div style="font-size: 12px; font-family: monospace; color: #00529C; margin-top: 4px;" id="snapModalOrderId">-</div>
         </div>
@@ -791,7 +1260,7 @@
       </div>
       <div class="modal-body">
         <p style="font-size: 13px; color: #475569; margin-bottom: 14px;">
-          Pencocokan antara notifikasi sistem dengan mutasi rekening koran resmi bank oleh Bendahara Beasiswa IKA UPI.
+          Pencocokan antara notifikasi sistem dengan mutasi rekening koran resmi bank oleh Bendahara pengelola dana pendidikan.
         </p>
 
         <div style="margin-bottom: 12px;">

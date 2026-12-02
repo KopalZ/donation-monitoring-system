@@ -1,0 +1,25 @@
+[SYNTHETIC DERIVATIVE - BRI QRIS BAYAR]
+Bank: BRI (BRImo)
+Tipe Transaksi: QRIS Bayar (DEBIT)
+Format: Turunan sintetis berformat real-style berdasarkan notifikasi QRIS BRImo untuk regression test.
+Data: Menggunakan data sintetis terisolasi, bukan data sanitasi dari email nyata nasabah.
+
+Pengirim: brimo@bri.co.id
+Subjek: Pembelian QRIS Berhasil
+
+Halo NASABAH BRI,
+
+Transaksi QRIS Anda telah berhasil dengan rincian sebagai berikut:
+
+No. Rekening : 0012-01-xxxxxx-50-2
+Jenis Transaksi : QRIS Bayar
+Nama Merchant : WARUNG MAKAN SEDAP
+NMID : ID1020021xxxxxx
+PAN : 93600523xxxxxxxxxx
+Nomor Referensi : 2026112414300012345
+Tanggal : 24 Nov 2026 14:30:15 WIB
+Nominal : Rp 9.500
+Tip : Rp 0
+Total Transaksi : Rp 9.500
+
+Terima kasih telah bertransaksi menggunakan BRImo.

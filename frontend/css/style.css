@@ -1388,6 +1388,93 @@ body.gate-locked .content-body {
   color: var(--primary);
 }
 
+/* -------------------------------------------------------------------------
+ * Dual-Payment Tabs Styling (Sprint 1.2)
+ * ---------------------------------------------------------------------- */
+
+.payment-tabs-nav {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  padding: 4px;
+}
+
+.payment-tab-btn {
+  flex: 1;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.payment-tab-btn:hover {
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.6);
+}
+
+.payment-tab-btn.active {
+  background: var(--bg-surface);
+  border-color: var(--border-color);
+  color: var(--primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.payment-tab-content {
+  margin-top: 4px;
+}
+
+.tab-content-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.tab-helper-text {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 8px;
+  line-height: 1.5;
+}
+
+.midtrans-channel-card {
+  padding: 14px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+}
+
+.midtrans-badges-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.pay-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  color: var(--text-main);
+}
+
 .amount-preview {
   font-size: 12px;
   color: var(--text-muted);
@@ -1854,5 +1941,511 @@ body.gate-locked .content-body {
   justify-content: center;
   gap: 12px;
 }
+
+/* ============================================================================
+ * SPRINT 3.1: DUAL-PERSONA NAV & PUBLIC FOUNDATION STYLES
+ * ========================================================================== */
+
+.nav-group-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+  color: var(--text-light);
+  padding: 8px 14px 4px;
+}
+
+.nav-divider {
+  height: 1px;
+  background: var(--border-subtle);
+  margin: 10px 8px 6px;
+}
+
+.btn-manager-login {
+  font-size: 13px;
+  padding: 7px 14px;
+  white-space: nowrap;
+}
+
+.hero-banner {
+  background: linear-gradient(135deg, #0B2545 0%, #00529C 65%, #0284C7 100%);
+  color: #ffffff;
+  border-radius: var(--radius-lg);
+  padding: 36px 32px;
+  margin-bottom: 24px;
+  box-shadow: var(--shadow-lg);
+}
+
+.hero-content {
+  max-width: 760px;
+}
+
+.hero-pill {
+  display: inline-block;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #E0F2FE;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 12px;
+  border-radius: 999px;
+  margin-bottom: 14px;
+}
+
+.hero-banner h2 {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.3;
+  margin-bottom: 12px;
+}
+
+.hero-banner p {
+  font-size: 14px;
+  line-height: 1.65;
+  color: rgba(255, 255, 255, 0.9);
+  margin-bottom: 22px;
+}
+
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+
+.btn-hero-primary {
+  background: #059669;
+  border-color: #059669;
+  color: #ffffff;
+  padding: 11px 20px;
+}
+
+.btn-hero-primary:hover {
+  background: #047857;
+}
+
+.btn-hero-secondary {
+  background: #ffffff;
+  color: var(--primary);
+  border: 1px solid #ffffff;
+  border-radius: var(--radius-md);
+  padding: 11px 20px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.btn-hero-secondary:hover {
+  background: #F1F5F9;
+}
+
+.btn-hero-link {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  color: #ffffff;
+  border-radius: var(--radius-md);
+  padding: 10px 16px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.btn-hero-link:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.public-section-block {
+  margin-bottom: 26px;
+}
+
+.public-section-header {
+  margin-bottom: 14px;
+}
+
+.public-section-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.public-section-header h3 {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text-main);
+  margin-bottom: 4px;
+}
+
+.public-section-header p {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.public-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.public-steps-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.public-feature-card,
+.step-card,
+.program-preview-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.feature-icon {
+  font-size: 26px;
+}
+
+.step-num {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--primary-light);
+  color: var(--primary);
+  font-weight: 700;
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.public-feature-card h4,
+.step-card h4,
+.program-preview-card h4 {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.public-feature-card p,
+.step-card p,
+.program-preview-card p {
+  font-size: 13px;
+  color: var(--text-muted);
+  line-height: 1.55;
+}
+
+.placeholder-badge {
+  display: inline-block;
+  align-self: flex-start;
+  font-size: 11px;
+  font-weight: 600;
+  color: #92400E;
+  background: #FEF3C7;
+  border: 1px solid #FDE68A;
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+
+.program-preview-meta {
+  font-size: 12px;
+  color: var(--text-light);
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 10px;
+  margin-top: auto;
+}
+
+.program-preview-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.public-placeholder-banner,
+.transparency-cta-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.transparency-cta-card h3 {
+  font-size: 17px;
+  margin-bottom: 4px;
+}
+
+.transparency-cta-card p {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.transparency-notice {
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-subtle);
+  color: var(--text-main);
+}
+
+.transparency-notice.notice-success {
+  background: var(--secondary-light);
+  border-color: #A7F3D0;
+  color: #065F46;
+}
+
+.transparency-notice.notice-error {
+  background: #FEF2F2;
+  border-color: #FECACA;
+  color: #991B1B;
+}
+
+.check-status-card {
+  max-width: 720px;
+}
+
+.check-status-form {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.check-status-form .form-input {
+  flex: 1;
+  min-width: 240px;
+}
+
+.check-status-result {
+  margin-top: 14px;
+}
+
+@media (max-width: 1024px) {
+  .public-grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .public-steps-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .hero-banner {
+    padding: 24px 20px;
+  }
+  .hero-banner h2 {
+    font-size: 21px;
+  }
+  .public-grid-3,
+  .public-steps-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ============================================================================
+ * SPRINT 3.2: PROGRAM CATALOG, DETAIL PAGE & DONATION PROGRAM HANDOFF
+ * ========================================================================== */
+
+.program-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.program-card-top,
+.program-detail-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.program-card-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-main);
+  line-height: 1.35;
+}
+
+.program-card-desc {
+  font-size: 13px;
+  color: var(--text-muted);
+  line-height: 1.55;
+}
+
+.program-card-progress {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.program-card-amounts {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.progress-track {
+  width: 100%;
+  height: 10px;
+  background: var(--bg-subtle);
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+}
+
+.progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--primary) 0%, var(--secondary) 100%);
+  border-radius: 999px;
+  transition: width 0.3s ease;
+}
+
+.program-card-pct {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.program-card-actions {
+  display: flex;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.program-card-actions button {
+  flex: 1;
+}
+
+.program-detail-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.program-detail-title {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--text-main);
+  line-height: 1.3;
+}
+
+.program-detail-desc {
+  font-size: 14px;
+  color: var(--text-muted);
+  line-height: 1.65;
+  white-space: pre-line;
+}
+
+.program-progress-box {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.program-progress-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.program-stat-value {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.program-period-text {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.program-detail-actions {
+  display: flex;
+  gap: 12px;
+}
+
+.btn-donate-program {
+  padding: 12px 24px;
+  font-size: 15px;
+}
+
+.recent-donors-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.donor-item {
+  padding: 12px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-app);
+}
+
+.donor-item-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.donor-name-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--text-main);
+}
+
+.donor-amount {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--secondary);
+}
+
+.donor-time {
+  font-size: 11px;
+  color: var(--text-light);
+  margin-top: 2px;
+}
+
+.donor-doa {
+  font-size: 13px;
+  color: var(--text-muted);
+  font-style: italic;
+  margin-top: 6px;
+}
+
+.selected-program-banner {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-light);
+  color: var(--primary);
+  font-size: 12px;
+}
+
+@media (max-width: 768px) {
+  .program-progress-stats {
+    grid-template-columns: 1fr;
+  }
+}
+
 
 

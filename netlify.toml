@@ -45,6 +45,20 @@
     X-Action = "public_stats"
 
 [[redirects]]
+  from = "/api/programs"
+  to = "/.netlify/functions/api-proxy"
+  status = 200
+  [redirects.headers]
+    X-Action = "programs"
+
+[[redirects]]
+  from = "/api/program_detail"
+  to = "/.netlify/functions/api-proxy"
+  status = 200
+  [redirects.headers]
+    X-Action = "program_detail"
+
+[[redirects]]
   from = "/api/v2/summary"
   to = "/.netlify/functions/api-proxy"
   status = 200
@@ -64,6 +78,27 @@
   status = 200
   [redirects.headers]
     X-Action = "v2_verify"
+
+[[redirects]]
+  from = "/api/v2/reconciliation/queue"
+  to = "/.netlify/functions/api-proxy"
+  status = 200
+  [redirects.headers]
+    X-Action = "v2_reconciliation_queue"
+
+[[redirects]]
+  from = "/api/v2/reconciliation/detail"
+  to = "/.netlify/functions/api-proxy"
+  status = 200
+  [redirects.headers]
+    X-Action = "v2_reconciliation_detail"
+
+[[redirects]]
+  from = "/api/v2/reconciliation/resolve"
+  to = "/.netlify/functions/api-proxy"
+  status = 200
+  [redirects.headers]
+    X-Action = "v2_reconciliation_resolve"
 
 [[redirects]]
   from = "/api/summary"
@@ -94,6 +129,16 @@
 [[redirects]]
   from = "/webhook/midtrans"
   to = "/.netlify/functions/midtrans-webhook"
+  status = 200
+
+[[redirects]]
+  from = "/api/donations/bank-order"
+  to = "/.netlify/functions/bank-order"
+  status = 200
+
+[[redirects]]
+  from = "/api/donations/bank-channels"
+  to = "/.netlify/functions/bank-order"
   status = 200
 
 [[redirects]]

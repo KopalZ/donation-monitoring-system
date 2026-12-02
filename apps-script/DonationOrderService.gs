@@ -98,9 +98,73 @@ var DonationOrderService = (function() {
       return { valid: false, error: 'INVALID_MESSAGE_DOA', message: doaSanitized.error || 'Pesan doa tidak valid.' };
     }
 
-    // 6. Payment Method & Channel
+    // 6. Payment Method & Channel (Sprint 3.3.2a strict enum & fail-closed validation)
     var paymentMethod = String(input.payment_method || CONFIG.PAYMENT_METHOD.MANUAL_BANK_TRANSFER).trim().toUpperCase();
-    var channelCode = String(input.channel_code || 'BCA').trim().toUpperCase();
+    var allowedMethods = CONFIG.PAYMENT_METHOD || {
+      MANUAL_BANK_TRANSFER: 'MANUAL_BANK_TRANSFER',
+      PAYMENT_GATEWAY: 'PAYMENT_GATEWAY'
+    };
+    var isValidMethod = false;
+    for (var mKey in allowedMethods) {
+      if (Object.prototype.hasOwnProperty.call(allowedMethods, mKey) && allowedMethods[mKey] === paymentMethod) {
+        isValidMethod = true;
+        break;
+      }
+    }
+    if (!isValidMethod) {
+      return {
+        valid: false,
+        error: 'INVALID_PAYMENT_METHOD',
+        message: 'Metode pembayaran "' + paymentMethod + '" tidak dikenali atau tidak didukung.'
+      };
+    }
+
+    var channelCode = '';
+    var configuredBankAccount = null;
+    if (paymentMethod === allowedMethods.PAYMENT_GATEWAY) {
+      channelCode = String(input.channel_code || 'MIDTRANS').trim().toUpperCase();
+      var allowedGatewayChannels = CONFIG.PAYMENT_GATEWAY_CHANNELS || { MIDTRANS: 'MIDTRANS' };
+      var isValidGatewayChannel = false;
+      for (var gKey in allowedGatewayChannels) {
+        if (Object.prototype.hasOwnProperty.call(allowedGatewayChannels, gKey) && allowedGatewayChannels[gKey] === channelCode) {
+          isValidGatewayChannel = true;
+          break;
+        }
+      }
+      if (!isValidGatewayChannel) {
+        return {
+          valid: false,
+          error: 'INVALID_CHANNEL_CODE',
+          message: 'Kanal payment gateway "' + channelCode + '" tidak didukung.'
+        };
+      }
+    } else {
+      channelCode = String(input.channel_code || '').trim().toUpperCase();
+      if (!channelCode) {
+        return {
+          valid: false,
+          error: 'MISSING_CHANNEL_CODE',
+          message: 'Kode bank tujuan (channel_code) wajib dipilih untuk transfer bank manual.'
+        };
+      }
+      if (!CONFIG.BANKS || !CONFIG.BANKS[channelCode]) {
+        return {
+          valid: false,
+          error: 'INVALID_CHANNEL_CODE',
+          message: 'Kanal bank "' + channelCode + '" tidak dikenali.'
+        };
+      }
+      configuredBankAccount = (typeof getConfiguredBankTransferAccount === 'function')
+        ? getConfiguredBankTransferAccount(channelCode)
+        : null;
+      if (!configuredBankAccount) {
+        return {
+          valid: false,
+          error: 'BANK_CHANNEL_UNAVAILABLE',
+          message: 'Rekening tujuan resmi untuk bank "' + channelCode + '" belum terkonfigurasi atau sedang nonaktif.'
+        };
+      }
+    }
 
     return {
       valid: true,
@@ -116,7 +180,8 @@ var DonationOrderService = (function() {
       is_anonymous: isAnonymous,
       doa: doaSanitized,
       payment_method: paymentMethod,
-      channel_code: channelCode
+      channel_code: channelCode,
+      destination_account: configuredBankAccount
     };
   }
 
@@ -498,14 +563,19 @@ var DonationOrderService = (function() {
       }
 
       // 11. Return Successful Order Response
+      var responsePayloadData = {
+        donation: donationRecord,
+        payment: paymentRecord
+      };
+      if (val.destination_account) {
+        responsePayloadData.destination_account = val.destination_account;
+      }
+
       return {
         success: true,
         statusCode: 201,
         message: 'Pesanan donasi berhasil dibuat. Silakan lakukan pembayaran sesuai instruksi.',
-        data: {
-          donation: donationRecord,
-          payment: paymentRecord
-        }
+        data: responsePayloadData
       };
 
     } finally {
@@ -651,21 +721,426 @@ var DonationOrderService = (function() {
       ? 'Pesanan donasi sebelumnya telah tercatat dan pembayaran sudah diselesaikan (' + currentStatus + ').'
       : 'Pesanan donasi sebelumnya berhasil ditemukan kembali (idempotent replay).';
 
+    var replayData = {
+      donation: existingDonation,
+      payment: existingPayment
+    };
+    if (existingPayment && String(existingPayment.method_type || '').toUpperCase() === CONFIG.PAYMENT_METHOD.MANUAL_BANK_TRANSFER) {
+      var replayAccount = (typeof getConfiguredBankTransferAccount === 'function')
+        ? getConfiguredBankTransferAccount(existingPayment.channel_code)
+        : null;
+      if (replayAccount) {
+        replayData.destination_account = replayAccount;
+      }
+    }
+
     return {
       success: true,
       statusCode: 200,
       idempotent_replay: true,
       message: replayMsg,
-      data: {
-        donation: existingDonation,
-        payment: existingPayment
-      }
+      data: replayData
     };
+  }
+
+  function verifyRecordFields(tableName, id, expectedObj, env) {
+    try {
+      var fresh = SpreadsheetService.findRecordById(tableName, id, env);
+      if (!fresh) return { ok: false, record: null };
+      for (var key in expectedObj) {
+        if (!Object.prototype.hasOwnProperty.call(expectedObj, key)) continue;
+        var expected = expectedObj[key];
+        var actual = fresh[key];
+        if (typeof expected === 'number') {
+          if (Number(actual) !== expected) return { ok: false, record: fresh };
+        } else if (actual instanceof Date || expected instanceof Date) {
+          var actualMs = (actual instanceof Date) ? actual.getTime() : Date.parse(String(actual || ''));
+          var expMs = (expected instanceof Date) ? expected.getTime() : Date.parse(String(expected || ''));
+          if (isNaN(actualMs) || isNaN(expMs) || actualMs !== expMs) {
+            return { ok: false, record: fresh };
+          }
+        } else {
+          if (String(actual === undefined || actual === null ? '' : actual).trim() !==
+              String(expected === undefined || expected === null ? '' : expected).trim()) {
+            return { ok: false, record: fresh };
+          }
+        }
+      }
+      return { ok: true, record: fresh };
+    } catch (e) {
+      return { ok: false, record: null, error: e && e.message ? e.message : String(e) };
+    }
+  }
+
+  function escalateExpiredSweepInDoubt(payId, donId, snapPayment, snapDonation, nowIso, reason, env) {
+    var inDoubtPersisted = false;
+    try {
+      var donRes = SpreadsheetService.updateRecordById(CONFIG.SHEETS.DONATIONS, donId, {
+        status: CONFIG.DONATION_STATUS.IN_DOUBT,
+        updated_at: nowIso
+      }, env);
+      if (donRes && donRes.success) {
+        var donCheck = verifyRecordFields(CONFIG.SHEETS.DONATIONS, donId, {
+          status: CONFIG.DONATION_STATUS.IN_DOUBT
+        }, env);
+        inDoubtPersisted = Boolean(donCheck && donCheck.ok);
+      }
+    } catch (idErr) {
+      inDoubtPersisted = false;
+    }
+
+    var livePayStatus = 'UNKNOWN';
+    try {
+      var livePay = SpreadsheetService.findRecordById(CONFIG.SHEETS.PAYMENTS, payId, env);
+      if (livePay && livePay.status) {
+        livePayStatus = String(livePay.status).trim().toUpperCase();
+      }
+    } catch (pReadErr) {}
+
+    try {
+      SpreadsheetService.logAudit({
+        action: 'IN_DOUBT_TRANSACTION',
+        actor_user_id: 'SYSTEM_EXPIRY_SWEEPER',
+        timestamp: nowIso,
+        entity_type: 'donations',
+        entity_id: donId,
+        reason: 'CRITICAL IN-DOUBT expiry sweep: ' + reason,
+        before_state: {
+          payment_id: payId,
+          payment_status: snapPayment.status,
+          donation_status: snapDonation.status
+        },
+        after_state: {
+          payment_id: payId,
+          payment_status: livePayStatus,
+          donation_status: inDoubtPersisted ? CONFIG.DONATION_STATUS.IN_DOUBT : 'UNPERSISTED'
+        },
+        status: inDoubtPersisted ? 'IN_DOUBT' : 'IN_DOUBT_UNPERSISTED'
+      }, { isCritical: true, throwOnError: false }, env);
+    } catch (auditErr) {}
+
+    return {
+      payment_id: payId,
+      donation_id: donId,
+      in_doubt: true,
+      in_doubt_persisted: inDoubtPersisted,
+      payment_status: livePayStatus
+    };
+  }
+
+  /**
+   * Sweep overdue INITIATED/PENDING payments & PENDING donations past grace_period_expires_at
+   * (or expires_at) to EXPIRED under ScriptLock.
+   * Never touches SUCCESS, PAID, PARTIAL, REFUNDED, CANCELLED, or IN_DOUBT records.
+   * Read-back verifies mutations and compensation, escalating unverified failures to IN_DOUBT.
+   * Never installs triggers automatically.
+   */
+  function expireOverdueOrders(options, env) {
+    var opts = options || {};
+    var nowMs = (typeof opts.nowMs === 'number' && !isNaN(opts.nowMs)) ? opts.nowMs : Date.now();
+    var nowIso = new Date(nowMs).toISOString();
+
+    var lock = null;
+    try {
+      if (typeof LockService !== 'undefined' && LockService.getScriptLock) {
+        lock = LockService.getScriptLock();
+        if (!lock.tryLock(15000)) {
+          return {
+            success: false,
+            statusCode: 429,
+            error: 'LOCK_TIMEOUT',
+            expired_count: 0,
+            expired_ids: [],
+            skipped_count: 0,
+            message: 'Gagal memperoleh ScriptLock untuk sweep order kedaluwarsa.'
+          };
+        }
+      }
+
+      var ss = getTargetSpreadsheet(env);
+      var paySheet = ss.getSheetByName(CONFIG.SHEETS.PAYMENTS);
+      var donSheet = ss.getSheetByName(CONFIG.SHEETS.DONATIONS);
+      if (!paySheet || paySheet.getLastRow() <= 1 || !donSheet || donSheet.getLastRow() <= 1) {
+        return { success: true, statusCode: 200, expired_count: 0, expired_ids: [], skipped_count: 0 };
+      }
+
+      // Build reverse matched_payment_id map so linked transactions are never expired
+      var linkedPayIds = {};
+      var txSheet = ss.getSheetByName(CONFIG.SHEETS.TRANSACTIONS);
+      var txCols = SpreadsheetService.getTableColumns(CONFIG.SHEETS.TRANSACTIONS);
+      if (txSheet && txSheet.getLastRow() > 1 && txCols.length >= 14) {
+        var txRows = txSheet.getRange(2, 14, txSheet.getLastRow() - 1, 1).getValues();
+        for (var t = 0; t < txRows.length; t++) {
+          var pid = String(txRows[t][0] || '').trim();
+          if (pid) linkedPayIds[pid] = true;
+        }
+      }
+
+      var payCols = SpreadsheetService.getTableColumns(CONFIG.SHEETS.PAYMENTS);
+      var donCols = SpreadsheetService.getTableColumns(CONFIG.SHEETS.DONATIONS);
+      var payRows = paySheet.getRange(2, 1, paySheet.getLastRow() - 1, payCols.length).getValues();
+      var donRows = donSheet.getRange(2, 1, donSheet.getLastRow() - 1, donCols.length).getValues();
+
+      var donMap = {};
+      for (var d = 0; d < donRows.length; d++) {
+        if (!donRows[d][0]) continue;
+        var dObj = {};
+        for (var dc = 0; dc < donCols.length; dc++) {
+          dObj[donCols[dc]] = donRows[d][dc];
+        }
+        donMap[String(dObj.id).trim()] = dObj;
+      }
+
+      var expiredIds = [];
+      var rolledBackIds = [];
+      var inDoubtIds = [];
+      var skippedCount = 0;
+
+      for (var p = 0; p < payRows.length; p++) {
+        if (!payRows[p][0]) continue;
+        var pObj = {};
+        for (var pc = 0; pc < payCols.length; pc++) {
+          pObj[payCols[pc]] = payRows[p][pc];
+        }
+        var payId = String(pObj.id || '').trim();
+        var payStatus = String(pObj.status || '').trim().toUpperCase();
+        var donId = String(pObj.donation_id || '').trim();
+        var donObj = donMap[donId] || null;
+        var donStatus = donObj ? String(donObj.status || '').trim().toUpperCase() : '';
+
+        if ((payStatus !== CONFIG.PAYMENT_STATUS.INITIATED && payStatus !== CONFIG.PAYMENT_STATUS.PENDING) ||
+            donStatus !== CONFIG.DONATION_STATUS.PENDING) {
+          skippedCount++;
+          continue;
+        }
+
+        if (String(pObj.external_reference_id || '').trim() || linkedPayIds[payId]) {
+          skippedCount++;
+          continue;
+        }
+
+        var expiryRaw = pObj.grace_period_expires_at || pObj.expires_at;
+        var expiryMs = expiryRaw ? new Date(expiryRaw).getTime() : NaN;
+        if (isNaN(expiryMs) || nowMs <= expiryMs) {
+          skippedCount++;
+          continue;
+        }
+
+        if (!SpreadsheetService.isValidPaymentStatusTransition(payStatus, CONFIG.PAYMENT_STATUS.EXPIRED) ||
+            !SpreadsheetService.isValidDonationStatusTransition(donStatus, CONFIG.DONATION_STATUS.EXPIRED) ||
+            !SpreadsheetService.isConsistentDonationPaymentStatus(CONFIG.DONATION_STATUS.EXPIRED, CONFIG.PAYMENT_STATUS.EXPIRED)) {
+          skippedCount++;
+          continue;
+        }
+
+        // Re-read fresh Payment & Donation inside lock and snapshot before mutating
+        var livePay = SpreadsheetService.findRecordById(CONFIG.SHEETS.PAYMENTS, payId, env);
+        var liveDon = SpreadsheetService.findRecordById(CONFIG.SHEETS.DONATIONS, donId, env);
+        if (!livePay || !liveDon) {
+          skippedCount++;
+          continue;
+        }
+        var livePayStatus = String(livePay.status || '').trim().toUpperCase();
+        var liveDonStatus = String(liveDon.status || '').trim().toUpperCase();
+        if ((livePayStatus !== CONFIG.PAYMENT_STATUS.INITIATED && livePayStatus !== CONFIG.PAYMENT_STATUS.PENDING) ||
+            liveDonStatus !== CONFIG.DONATION_STATUS.PENDING ||
+            String(livePay.external_reference_id || '').trim()) {
+          skippedCount++;
+          continue;
+        }
+
+        var snapPayment = {
+          id: payId,
+          status: livePayStatus,
+          updated_at: livePay.updated_at !== undefined && livePay.updated_at !== null ? livePay.updated_at : ''
+        };
+        var snapDonation = {
+          id: donId,
+          status: liveDonStatus,
+          updated_at: liveDon.updated_at !== undefined && liveDon.updated_at !== null ? liveDon.updated_at : ''
+        };
+
+        var payWriteOk = false;
+        try {
+          var payUpd = SpreadsheetService.updateRecordById(CONFIG.SHEETS.PAYMENTS, payId, {
+            status: CONFIG.PAYMENT_STATUS.EXPIRED,
+            updated_at: nowIso
+          }, env);
+          if (payUpd && payUpd.success) {
+            var payReadBack = verifyRecordFields(CONFIG.SHEETS.PAYMENTS, payId, {
+              status: CONFIG.PAYMENT_STATUS.EXPIRED,
+              updated_at: nowIso
+            }, env);
+            payWriteOk = Boolean(payReadBack && payReadBack.ok);
+          }
+        } catch (payErr) {
+          payWriteOk = false;
+        }
+
+        if (!payWriteOk) {
+          // Verify whether Payments remained unchanged OR restore with read-back verification
+          var payUnchanged = verifyRecordFields(CONFIG.SHEETS.PAYMENTS, payId, {
+            status: snapPayment.status,
+            updated_at: snapPayment.updated_at
+          }, env);
+          var payRestored = Boolean(payUnchanged && payUnchanged.ok);
+          if (!payRestored) {
+            try {
+              var payRbRes = SpreadsheetService.updateRecordById(CONFIG.SHEETS.PAYMENTS, payId, {
+                status: snapPayment.status,
+                updated_at: snapPayment.updated_at
+              }, env);
+              if (payRbRes && payRbRes.success) {
+                var payRbCheck = verifyRecordFields(CONFIG.SHEETS.PAYMENTS, payId, {
+                  status: snapPayment.status,
+                  updated_at: snapPayment.updated_at
+                }, env);
+                payRestored = Boolean(payRbCheck && payRbCheck.ok);
+              }
+            } catch (rbPayOnlyErr) {
+              payRestored = false;
+            }
+          }
+          if (payRestored) {
+            rolledBackIds.push({ payment_id: payId, donation_id: donId, rolled_back: true });
+          } else {
+            inDoubtIds.push(escalateExpiredSweepInDoubt(
+              payId, donId, snapPayment, snapDonation, nowIso,
+              'Payments update/read-back failed and rollback read-back could not confirm snapshot.', env
+            ));
+          }
+          skippedCount++;
+          continue;
+        }
+
+        var donWriteOk = false;
+        try {
+          var donUpd = SpreadsheetService.updateRecordById(CONFIG.SHEETS.DONATIONS, donId, {
+            status: CONFIG.DONATION_STATUS.EXPIRED,
+            updated_at: nowIso
+          }, env);
+          if (donUpd && donUpd.success) {
+            var donReadBack = verifyRecordFields(CONFIG.SHEETS.DONATIONS, donId, {
+              status: CONFIG.DONATION_STATUS.EXPIRED,
+              updated_at: nowIso
+            }, env);
+            donWriteOk = Boolean(donReadBack && donReadBack.ok);
+          }
+        } catch (donErr) {
+          donWriteOk = false;
+        }
+
+        if (!donWriteOk) {
+          // Compensate Payments (and Donations if partially mutated) with mandatory read-back verification
+          var donRestored = false;
+          var payRestoredAfterDonFail = false;
+
+          var donSnapCheck = verifyRecordFields(CONFIG.SHEETS.DONATIONS, donId, {
+            status: snapDonation.status,
+            updated_at: snapDonation.updated_at
+          }, env);
+          if (donSnapCheck && donSnapCheck.ok) {
+            donRestored = true;
+          } else {
+            try {
+              var donRb = SpreadsheetService.updateRecordById(CONFIG.SHEETS.DONATIONS, donId, {
+                status: snapDonation.status,
+                updated_at: snapDonation.updated_at
+              }, env);
+              if (donRb && donRb.success) {
+                var donRbCheck = verifyRecordFields(CONFIG.SHEETS.DONATIONS, donId, {
+                  status: snapDonation.status,
+                  updated_at: snapDonation.updated_at
+                }, env);
+                donRestored = Boolean(donRbCheck && donRbCheck.ok);
+              }
+            } catch (donRbErr) {
+              donRestored = false;
+            }
+          }
+
+          try {
+            var rbPayRes = SpreadsheetService.updateRecordById(CONFIG.SHEETS.PAYMENTS, payId, {
+              status: snapPayment.status,
+              updated_at: snapPayment.updated_at
+            }, env);
+            if (rbPayRes && rbPayRes.success) {
+              var payRbVerify = verifyRecordFields(CONFIG.SHEETS.PAYMENTS, payId, {
+                status: snapPayment.status,
+                updated_at: snapPayment.updated_at
+              }, env);
+              payRestoredAfterDonFail = Boolean(payRbVerify && payRbVerify.ok);
+            }
+          } catch (rbErr) {
+            payRestoredAfterDonFail = false;
+          }
+
+          if (payRestoredAfterDonFail && donRestored) {
+            rolledBackIds.push({ payment_id: payId, donation_id: donId, rolled_back: true });
+            try {
+              SpreadsheetService.logAudit({
+                action: CONFIG.AUDIT_ACTIONS.UPDATE_PAYMENT_STATUS,
+                actor_user_id: 'SYSTEM_EXPIRY_SWEEPER',
+                timestamp: nowIso,
+                entity_type: 'payments',
+                entity_id: payId,
+                reason: 'ORDER_EXPIRY_ROLLED_BACK: Donations update/read-back failed; Payments verified restored.',
+                before_state: { payment_status: snapPayment.status, donation_status: snapDonation.status },
+                after_state: { payment_status: snapPayment.status, donation_status: snapDonation.status },
+                status: 'ROLLED_BACK'
+              }, { isCritical: false }, env);
+            } catch (rbAuditErr) {}
+          } else {
+            inDoubtIds.push(escalateExpiredSweepInDoubt(
+              payId, donId, snapPayment, snapDonation, nowIso,
+              'Donations update/read-back failed and rollback read-back failed (payRestored=' +
+                payRestoredAfterDonFail + ', donRestored=' + donRestored + ').',
+              env
+            ));
+          }
+          skippedCount++;
+          continue;
+        }
+
+        try {
+          SpreadsheetService.logAudit({
+            action: CONFIG.AUDIT_ACTIONS.UPDATE_PAYMENT_STATUS,
+            actor_user_id: 'SYSTEM_EXPIRY_SWEEPER',
+            timestamp: nowIso,
+            entity_type: 'payments',
+            entity_id: payId,
+            reason: 'ORDER_GRACE_PERIOD_EXPIRED (grace_end=' + (expiryRaw instanceof Date ? expiryRaw.toISOString() : expiryRaw) + ')',
+            before_state: { payment_status: snapPayment.status, donation_status: snapDonation.status },
+            after_state: { payment_status: CONFIG.PAYMENT_STATUS.EXPIRED, donation_status: CONFIG.DONATION_STATUS.EXPIRED },
+            status: 'SUCCESS'
+          }, { isCritical: false }, env);
+        } catch (auditErr) {}
+
+        expiredIds.push({ payment_id: payId, donation_id: donId });
+      }
+
+      return {
+        success: true,
+        statusCode: 200,
+        expired_count: expiredIds.length,
+        expired_ids: expiredIds,
+        rolled_back_count: rolledBackIds.length,
+        rolled_back_ids: rolledBackIds,
+        in_doubt_count: inDoubtIds.length,
+        in_doubt_ids: inDoubtIds,
+        skipped_count: skippedCount
+      };
+    } finally {
+      if (lock) {
+        try { lock.releaseLock(); } catch (relErr) {}
+      }
+    }
   }
 
   return {
     validateDonationInput: validateDonationInput,
     generateUniqueCode: generateUniqueCode,
-    createDonationOrder: createDonationOrder
+    createDonationOrder: createDonationOrder,
+    expireOverdueOrders: expireOverdueOrders
   };
 })();

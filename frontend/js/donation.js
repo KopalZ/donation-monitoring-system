@@ -11,7 +11,7 @@
 
 const Donation = (function() {
 
-  const MIN_AMOUNT = 1000;
+  const MIN_AMOUNT = 10000;
   const MAX_AMOUNT = 1000000000;
   const MAX_NAME_LENGTH = 80;
   const MAX_MESSAGE_LENGTH = 200;
@@ -39,6 +39,254 @@ const Donation = (function() {
   let activeSnapOrder = null;
   let isSubmitting = false;
   let initialized = false;
+  let activeChannel = 'BANK';
+  let selectedBank = 'BCA';
+  let selectedProgramId = '';
+  let selectedProgramTitle = '';
+  let availableBankChannels = [];
+  let lastAttemptContext = null;
+
+  function computeAttemptFingerprint(input) {
+    const data = input || {};
+    const isAnon = Boolean(data.isAnonymous || data.is_anonymous);
+    const amount = parseAmount(data.amount);
+    return JSON.stringify([
+      String(data.programId || data.program_id || selectedProgramId || '').trim(),
+      String(data.method || '').trim().toUpperCase(),
+      isNaN(amount) ? 0 : amount,
+      isAnon ? '' : String(data.name || '').trim(),
+      isAnon,
+      String(data.email || '').trim(),
+      String(data.phone || '').trim(),
+      String(data.message || '').trim()
+    ]);
+  }
+
+  function generateIdempotencyKey() {
+    const rand = Math.random().toString(16).slice(2, 10);
+    return 'idem-' + Date.now() + '-' + rand;
+  }
+
+  function getOrCreateIdempotencyKey(input) {
+    const fp = computeAttemptFingerprint(input);
+    if (lastAttemptContext && !lastAttemptContext.completed && lastAttemptContext.fingerprint === fp) {
+      return lastAttemptContext.idempotencyKey;
+    }
+    const newKey = generateIdempotencyKey();
+    lastAttemptContext = {
+      fingerprint: fp,
+      idempotencyKey: newKey,
+      completed: false
+    };
+    return newKey;
+  }
+
+  function markAttemptCompleted() {
+    if (lastAttemptContext) {
+      lastAttemptContext.completed = true;
+    }
+  }
+
+  function resetIdempotencyContext() {
+    lastAttemptContext = null;
+  }
+
+  function getSelectedProgramId() {
+    return selectedProgramId;
+  }
+
+  function getSelectedProgramTitle() {
+    return selectedProgramTitle;
+  }
+
+  function renderSelectedProgramBanner() {
+    if (typeof document === 'undefined') return;
+    const banner = document.getElementById('selectedProgramBanner');
+    const label = document.getElementById('selectedProgramLabel');
+    const hiddenEl = document.getElementById('donationProgramId');
+    const selectEl = document.getElementById('programSelect');
+
+    if (hiddenEl) hiddenEl.value = selectedProgramId || '';
+    if (selectEl && selectedProgramId) {
+      const hasOption = Array.from(selectEl.options || []).some(opt => opt.value === selectedProgramId);
+      if (!hasOption && typeof document.createElement === 'function') {
+        const opt = document.createElement('option');
+        opt.value = selectedProgramId;
+        opt.textContent = selectedProgramTitle ? `${selectedProgramTitle} (${selectedProgramId})` : selectedProgramId;
+        selectEl.appendChild(opt);
+      }
+      selectEl.value = selectedProgramId;
+    } else if (selectEl && !selectedProgramId) {
+      selectEl.value = '';
+    }
+
+    if (banner && label) {
+      if (selectedProgramId) {
+        label.textContent = selectedProgramTitle ? `${selectedProgramTitle} (${selectedProgramId})` : selectedProgramId;
+        if (banner.classList) banner.classList.remove('hidden');
+      } else {
+        label.textContent = '-';
+        if (banner.classList) banner.classList.add('hidden');
+      }
+    }
+  }
+
+  function setSelectedProgram(programId, programTitle) {
+    selectedProgramId = String(programId || '').trim();
+    selectedProgramTitle = String(programTitle || '').trim();
+    renderSelectedProgramBanner();
+  }
+
+  function populateProgramSelect(programs) {
+    if (typeof document === 'undefined') return;
+    const selectEl = document.getElementById('programSelect');
+    if (!selectEl || !Array.isArray(programs)) return;
+
+    const currentVal = selectedProgramId || selectEl.value || '';
+    selectEl.innerHTML = '<option value="">-- Pilih Program Bantuan --</option>';
+
+    programs.forEach(prog => {
+      if (!prog || !prog.id) return;
+      const opt = document.createElement('option');
+      opt.value = String(prog.id).trim();
+      opt.textContent = prog.title ? `${prog.title} (${prog.id})` : String(prog.id);
+      selectEl.appendChild(opt);
+    });
+
+    if (currentVal) {
+      const match = programs.find(p => String(p.id).trim() === currentVal);
+      if (match) {
+        selectedProgramId = String(match.id).trim();
+        selectedProgramTitle = String(match.title || '').trim();
+      }
+    }
+    renderSelectedProgramBanner();
+  }
+
+  function getActiveChannel() {
+    return activeChannel;
+  }
+
+  function getSelectedBank() {
+    return selectedBank;
+  }
+
+  function getAvailableBankChannels() {
+    return availableBankChannels.slice();
+  }
+
+  function renderAvailableBankChannels(channels) {
+    const normalized = Array.isArray(channels)
+      ? channels
+          .filter(c => c && c.channel_code)
+          .map(c => ({
+            channel_code: String(c.channel_code).trim().toUpperCase(),
+            bank_name: String(c.bank_name || c.channel_code).trim()
+          }))
+      : [];
+    availableBankChannels = normalized;
+
+    if (typeof document === 'undefined') return normalized;
+    const bankSelect = document.getElementById('bankSelect');
+    const unavailableNotice = document.getElementById('bankChannelUnavailableNotice');
+
+    if (bankSelect) {
+      if (normalized.length > 0) {
+        bankSelect.innerHTML = normalized.map(ch =>
+          `<option value="${escapeHtml(ch.channel_code)}">${escapeHtml(ch.bank_name)}</option>`
+        ).join('');
+        bankSelect.disabled = false;
+        const stillExists = normalized.some(ch => ch.channel_code === selectedBank);
+        selectedBank = stillExists ? selectedBank : normalized[0].channel_code;
+        bankSelect.value = selectedBank;
+      } else {
+        bankSelect.innerHTML = '<option value="">Belum ada kanal Transfer Bank aktif</option>';
+        bankSelect.value = '';
+        bankSelect.disabled = true;
+      }
+    }
+
+    if (activeChannel === 'BANK') {
+      const methodInput = document.getElementById('paymentMethod');
+      if (methodInput) {
+        methodInput.value = normalized.length > 0 ? selectedBank : '';
+      }
+    }
+
+    if (unavailableNotice) {
+      unavailableNotice.style.display = normalized.length > 0 ? 'none' : 'block';
+    }
+
+    return normalized;
+  }
+
+  async function loadAvailableBankChannels() {
+    if (typeof API === 'undefined' || typeof API.fetchAvailableBankChannels !== 'function') {
+      return renderAvailableBankChannels([]);
+    }
+    try {
+      const res = await API.fetchAvailableBankChannels();
+      const list = (res && res.success && Array.isArray(res.data)) ? res.data : [];
+      return renderAvailableBankChannels(list);
+    } catch (e) {
+      return renderAvailableBankChannels([]);
+    }
+  }
+
+  function setSelectedBank(bank) {
+    selectedBank = bank || 'BCA';
+    if (typeof document !== 'undefined') {
+      const bankSelect = document.getElementById('bankSelect');
+      if (bankSelect) bankSelect.value = selectedBank;
+      if (activeChannel === 'BANK') {
+        const methodInput = document.getElementById('paymentMethod');
+        if (methodInput) methodInput.value = selectedBank;
+      }
+    }
+  }
+
+  function setActiveChannel(channel) {
+    activeChannel = channel === 'MIDTRANS' ? 'MIDTRANS' : 'BANK';
+
+    if (typeof document !== 'undefined') {
+      const tabBtnBank = document.getElementById('tabBtnBank');
+      const tabBtnMidtrans = document.getElementById('tabBtnMidtrans');
+      const tabContentBank = document.getElementById('tabContentBank');
+      const tabContentMidtrans = document.getElementById('tabContentMidtrans');
+      const bankSelect = document.getElementById('bankSelect');
+      const methodInput = document.getElementById('paymentMethod');
+
+      if (activeChannel === 'MIDTRANS') {
+        if (tabBtnMidtrans) {
+          tabBtnMidtrans.classList.add('active');
+          tabBtnMidtrans.setAttribute('aria-selected', 'true');
+        }
+        if (tabBtnBank) {
+          tabBtnBank.classList.remove('active');
+          tabBtnBank.setAttribute('aria-selected', 'false');
+        }
+        if (tabContentMidtrans) tabContentMidtrans.style.display = 'block';
+        if (tabContentBank) tabContentBank.style.display = 'none';
+        if (methodInput) methodInput.value = 'MIDTRANS';
+      } else {
+        if (tabBtnBank) {
+          tabBtnBank.classList.add('active');
+          tabBtnBank.setAttribute('aria-selected', 'true');
+        }
+        if (tabBtnMidtrans) {
+          tabBtnMidtrans.classList.remove('active');
+          tabBtnMidtrans.setAttribute('aria-selected', 'false');
+        }
+        if (tabContentBank) tabContentBank.style.display = 'block';
+        if (tabContentMidtrans) tabContentMidtrans.style.display = 'none';
+        const currentBank = (bankSelect && bankSelect.value) ? bankSelect.value : (selectedBank || 'BCA');
+        selectedBank = currentBank;
+        if (methodInput) methodInput.value = currentBank;
+      }
+    }
+
+    clearFieldError('method');
+  }
 
   /* -------------------------------------------------------------------------
    * Pure helpers (dapat diuji tanpa DOM)
@@ -67,17 +315,30 @@ const Donation = (function() {
     return digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   }
 
-  function validateInput(input) {
+  function validateInput(input, options) {
     const data = input || {};
+    const opts = options || {};
     const errors = {};
+    const isAnonymous = Boolean(data.isAnonymous || data.is_anonymous);
 
     const name = String(data.name || '').trim();
-    if (!name) {
-      errors.name = 'Nama donatur wajib diisi.';
-    } else if (name.length < 2) {
-      errors.name = 'Nama donatur minimal 2 karakter.';
+    if (!isAnonymous) {
+      if (!name) {
+        errors.name = 'Nama donatur wajib diisi.';
+      } else if (name.length < 2) {
+        errors.name = 'Nama donatur minimal 2 karakter.';
+      } else if (name.length > MAX_NAME_LENGTH) {
+        errors.name = 'Nama donatur maksimal ' + MAX_NAME_LENGTH + ' karakter.';
+      }
     } else if (name.length > MAX_NAME_LENGTH) {
       errors.name = 'Nama donatur maksimal ' + MAX_NAME_LENGTH + ' karakter.';
+    }
+
+    const programId = String(data.programId !== undefined ? data.programId : (data.program_id !== undefined ? data.program_id : '')).trim();
+    if (opts.requireProgram && (!programId || !/^[a-zA-Z0-9_-]{1,64}$/.test(programId))) {
+      errors.programId = 'Program bantuan wajib dipilih.';
+    } else if (programId && !/^[a-zA-Z0-9_-]{1,64}$/.test(programId)) {
+      errors.programId = 'Format Program ID tidak valid.';
     }
 
     const amount = parseAmount(data.amount);
@@ -93,9 +354,16 @@ const Donation = (function() {
 
     const method = String(data.method || '').trim().toUpperCase();
     if (!method) {
-      errors.method = 'Metode pembayaran wajib dipilih.';
+      errors.method = opts.requireAvailableBankChannel
+        ? 'Kanal Transfer Bank belum tersedia. Silakan pilih metode Midtrans Sandbox.'
+        : 'Metode pembayaran wajib dipilih.';
     } else if (PAYMENT_METHODS.indexOf(method) === -1) {
       errors.method = 'Metode pembayaran tidak didukung.';
+    } else if (opts.requireAvailableBankChannel && method !== 'MIDTRANS') {
+      const isBankAvailable = availableBankChannels.some(ch => ch.channel_code === method);
+      if (!isBankAvailable) {
+        errors.method = 'Kanal Transfer Bank belum tersedia. Silakan pilih kanal aktif atau gunakan Midtrans Sandbox.';
+      }
     }
 
     const message = String(data.message || '').trim();
@@ -107,10 +375,15 @@ const Donation = (function() {
       valid: Object.keys(errors).length === 0,
       errors: errors,
       normalized: {
-        name: name,
+        name: isAnonymous ? 'Anonim' : name,
         amount: amount,
         method: method,
-        message: message
+        message: message,
+        isAnonymous: isAnonymous,
+        is_anonymous: isAnonymous,
+        programId: programId,
+        email: String(data.email || '').trim(),
+        phone: String(data.phone || '').trim()
       }
     };
   }
@@ -246,6 +519,7 @@ const Donation = (function() {
   }
 
   function showToast(message, type) {
+    if (typeof document === 'undefined') return;
     const container = document.getElementById('toastContainer');
     if (!container) return;
 
@@ -293,6 +567,7 @@ const Donation = (function() {
 
   function loadHistory() {
     try {
+      if (typeof localStorage === 'undefined') return [];
       const raw = localStorage.getItem(STORAGE_KEY_HISTORY);
       const parsed = raw ? JSON.parse(raw) : [];
       return Array.isArray(parsed) ? parsed : [];
@@ -303,6 +578,7 @@ const Donation = (function() {
 
   function saveHistory(list) {
     try {
+      if (typeof localStorage === 'undefined') return;
       localStorage.setItem(STORAGE_KEY_HISTORY, JSON.stringify(list.slice(0, HISTORY_LIMIT)));
     } catch (e) {
       // Riwayat bersifat opsional; kegagalan penyimpanan tidak boleh menggagalkan donasi.
@@ -310,17 +586,20 @@ const Donation = (function() {
   }
 
   function setFieldError(field, message) {
+    if (typeof document === 'undefined') return;
     const errorMap = {
       name: 'errorDonorName',
       amount: 'errorDonationAmount',
       method: 'errorPaymentMethod',
-      message: 'errorDonationMessage'
+      message: 'errorDonationMessage',
+      programId: 'errorDonationProgram'
     };
     const inputMap = {
       name: 'donorName',
       amount: 'donationAmount',
       method: 'paymentMethod',
-      message: 'donationMessage'
+      message: 'donationMessage',
+      programId: 'programSelect'
     };
 
     const errorEl = document.getElementById(errorMap[field]);
@@ -338,21 +617,49 @@ const Donation = (function() {
   }
 
   function clearFieldErrors() {
-    ['name', 'amount', 'method', 'message'].forEach(clearFieldError);
+    ['name', 'amount', 'method', 'message', 'programId'].forEach(clearFieldError);
   }
 
   function readFormInput() {
+    let method = 'BCA';
+    if (typeof document !== 'undefined') {
+      const methodEl = document.getElementById('paymentMethod');
+      if (methodEl && methodEl.value) {
+        method = methodEl.value;
+      } else if (activeChannel === 'MIDTRANS') {
+        method = 'MIDTRANS';
+      } else {
+        const bankSelect = document.getElementById('bankSelect');
+        method = (bankSelect && bankSelect.value) ? bankSelect.value : (selectedBank || 'BCA');
+      }
+    } else {
+      method = activeChannel === 'MIDTRANS' ? 'MIDTRANS' : (selectedBank || 'BCA');
+    }
+
+    let programId = selectedProgramId || '';
+    if (typeof document !== 'undefined') {
+      const selectEl = document.getElementById('programSelect');
+      const hiddenEl = document.getElementById('donationProgramId');
+      if (selectEl && selectEl.value) programId = String(selectEl.value).trim();
+      else if (hiddenEl && hiddenEl.value) programId = String(hiddenEl.value).trim();
+    }
+
+    const isAnonymous = Boolean(typeof document !== 'undefined' && document.getElementById('donorAnonymous') && document.getElementById('donorAnonymous').checked);
+
     return {
-      name: document.getElementById('donorName') ? document.getElementById('donorName').value : '',
-      amount: document.getElementById('donationAmount') ? document.getElementById('donationAmount').value : '',
-      method: document.getElementById('paymentMethod') ? document.getElementById('paymentMethod').value : '',
-      message: document.getElementById('donationMessage') ? document.getElementById('donationMessage').value : '',
-      email: document.getElementById('donorEmail') ? document.getElementById('donorEmail').value : '',
-      phone: document.getElementById('donorPhone') ? document.getElementById('donorPhone').value : ''
+      name: (typeof document !== 'undefined' && document.getElementById('donorName')) ? document.getElementById('donorName').value : '',
+      amount: (typeof document !== 'undefined' && document.getElementById('donationAmount')) ? document.getElementById('donationAmount').value : '',
+      method: method,
+      message: (typeof document !== 'undefined' && document.getElementById('donationMessage')) ? document.getElementById('donationMessage').value : '',
+      email: (typeof document !== 'undefined' && document.getElementById('donorEmail')) ? document.getElementById('donorEmail').value : '',
+      phone: (typeof document !== 'undefined' && document.getElementById('donorPhone')) ? document.getElementById('donorPhone').value : '',
+      programId: programId,
+      isAnonymous: isAnonymous
     };
   }
 
   function updateAmountPreview() {
+    if (typeof document === 'undefined') return;
     const input = document.getElementById('donationAmount');
     const preview = document.getElementById('amountPreview');
     if (!input || !preview) return;
@@ -363,6 +670,7 @@ const Donation = (function() {
   }
 
   function updateMessageCounter() {
+    if (typeof document === 'undefined') return;
     const input = document.getElementById('donationMessage');
     const counter = document.getElementById('messageCounter');
     if (!input || !counter) return;
@@ -370,13 +678,22 @@ const Donation = (function() {
   }
 
   function resetForm() {
-    const form = document.getElementById('donationForm');
+    const form = (typeof document !== 'undefined') ? document.getElementById('donationForm') : null;
     if (form) form.reset();
 
-    const amountInput = document.getElementById('donationAmount');
+    const amountInput = (typeof document !== 'undefined') ? document.getElementById('donationAmount') : null;
     if (amountInput) amountInput.value = '';
 
-    document.querySelectorAll('.quick-amount-btn').forEach(btn => btn.classList.remove('active'));
+    if (typeof document !== 'undefined') {
+      document.querySelectorAll('.quick-amount-btn').forEach(btn => btn.classList.remove('active'));
+      const bankSelect = document.getElementById('bankSelect');
+      if (bankSelect) bankSelect.value = 'BCA';
+    }
+
+    selectedBank = 'BCA';
+    setActiveChannel('BANK');
+    renderSelectedProgramBanner();
+    resetIdempotencyContext();
 
     updateAmountPreview();
     updateMessageCounter();
@@ -433,6 +750,7 @@ const Donation = (function() {
    * ---------------------------------------------------------------------- */
 
   function renderStatus(status, entry, message) {
+    if (typeof document === 'undefined') return;
     const panel = document.getElementById('donationStatusPanel');
     if (!panel) return;
 
@@ -465,12 +783,27 @@ const Donation = (function() {
 
     let details = '';
     if (entry) {
+      let bankInstructionHtml = '';
+      if (entry.bankInstruction && entry.bankInstruction.destination_account) {
+        const bi = entry.bankInstruction;
+        const acct = bi.destination_account;
+        bankInstructionHtml = `
+          <div><span>Kanal Bank</span><strong>${escapeHtml(acct.bank_name || bi.channel_code || '-')}</strong></div>
+          <div><span>No. Rekening Tujuan</span><strong class="mono-code">${escapeHtml(acct.account_number || '-')}</strong></div>
+          <div><span>Atas Nama</span><strong>${escapeHtml(acct.account_holder || '-')}</strong></div>
+          <div><span>Nominal Donasi</span><strong>${formatIDR(bi.base_amount)}</strong></div>
+          <div><span>Kode Unik</span><strong class="mono-code">${escapeHtml(String(bi.unique_code || 0))}</strong></div>
+          <div><span>Total Transfer Tepat</span><strong>${formatIDR(bi.total_amount)}</strong></div>
+          <div><span>Batas Waktu</span><strong>${escapeHtml(formatDateTime(bi.expires_at))}</strong></div>
+        `;
+      }
       details = `
         <div class="donation-status-details">
           <div><span>Nama Donatur</span><strong>${escapeHtml(entry.name || '-')}</strong></div>
           <div><span>Nominal</span><strong>${formatIDR(entry.amount)}</strong></div>
           <div><span>Metode</span><strong>${escapeHtml(PAYMENT_LABELS[entry.method] || entry.method || '-')}</strong></div>
           <div><span>ID Transaksi</span><strong class="mono-code">${escapeHtml(entry.transaction_id || entry.id || '-')}</strong></div>
+          ${bankInstructionHtml}
           <div><span>Waktu</span><strong>${escapeHtml(formatDateTime(entry.timestamp))}</strong></div>
         </div>
       `;
@@ -488,6 +821,7 @@ const Donation = (function() {
   }
 
   function renderHistory() {
+    if (typeof document === 'undefined') return;
     const list = document.getElementById('donationHistoryList');
     if (!list) return;
 
@@ -527,7 +861,17 @@ const Donation = (function() {
    * Confirmation modal & submission
    * ---------------------------------------------------------------------- */
 
+  function setPendingInput(input) {
+    pendingInput = input;
+  }
+
+  function getPendingInput() {
+    return pendingInput;
+  }
+
   function openConfirmModal(input) {
+    pendingInput = input;
+    if (typeof document === 'undefined') return;
     const mode = getMode();
     const isLive = requiresLiveConfirmation(mode);
 
@@ -537,7 +881,7 @@ const Donation = (function() {
     const messageEl = document.getElementById('confirmMessage');
     const modeEl = document.getElementById('confirmMode');
 
-    if (nameEl) nameEl.textContent = input.name;
+    if (nameEl) nameEl.textContent = (input.isAnonymous || input.is_anonymous) ? 'Anonim' : input.name;
     if (amountEl) amountEl.textContent = formatIDR(input.amount);
     if (methodEl) methodEl.textContent = PAYMENT_LABELS[input.method] || input.method;
     if (messageEl) messageEl.textContent = input.message || '—';
@@ -568,8 +912,10 @@ const Donation = (function() {
   function closeConfirmModal(force) {
     if (isSubmitting && !force) return;
 
-    const modal = document.getElementById('donationConfirmModal');
-    if (modal) modal.classList.remove('active');
+    if (typeof document !== 'undefined') {
+      const modal = document.getElementById('donationConfirmModal');
+      if (modal) modal.classList.remove('active');
+    }
 
     if (!isSubmitting) pendingInput = null;
   }
@@ -584,7 +930,10 @@ const Donation = (function() {
 
     clearFieldErrors();
 
-    const validation = validateInput(readFormInput());
+    const validation = validateInput(readFormInput(), {
+      requireProgram: true,
+      requireAvailableBankChannel: true
+    });
     if (!validation.valid) {
       Object.keys(validation.errors).forEach(field => {
         setFieldError(field, validation.errors[field]);
@@ -592,6 +941,7 @@ const Donation = (function() {
 
       const firstField = Object.keys(validation.errors)[0];
       const focusMap = {
+        programId: 'programSelect',
         name: 'donorName',
         amount: 'donationAmount',
         method: 'paymentMethod',
@@ -627,10 +977,12 @@ const Donation = (function() {
 
     const input = pendingInput;
     const payload = buildPayload(input, { mode: mode });
+    const isAnon = Boolean(input.isAnonymous || input.is_anonymous);
+    const displayDonorName = isAnon ? 'Anonim' : input.name;
 
     isSubmitting = true;
-    const confirmBtn = document.getElementById('btnConfirmDonation');
-    const donateBtn = document.getElementById('btnDonateNow');
+    const confirmBtn = (typeof document !== 'undefined') ? document.getElementById('btnConfirmDonation') : null;
+    const donateBtn = (typeof document !== 'undefined') ? document.getElementById('btnDonateNow') : null;
     if (confirmBtn) {
       confirmBtn.disabled = true;
       confirmBtn.textContent = 'Memproses...';
@@ -641,7 +993,7 @@ const Donation = (function() {
     const entry = {
       id: payload.transaction_id,
       transaction_id: payload.transaction_id,
-      name: input.name,
+      name: displayDonorName,
       amount: input.amount,
       method: input.method,
       message: input.message,
@@ -664,24 +1016,34 @@ const Donation = (function() {
 
     // ── MIDTRANS PAYMENT GATEWAY FLOW ──────────────────────────────────────
     if (input.method === 'MIDTRANS') {
+      const idempotencyKey = getOrCreateIdempotencyKey(input);
       try {
+        const resolvedProgramId = String(input.programId || selectedProgramId || '').trim();
         const orderPayload = {
-          donor_name: input.name,
+          donor_name: isAnon ? 'Anonim' : input.name,
           amount: input.amount,
           donor_email: input.email || '',
           donor_phone: input.phone || '',
           message_doa: input.message || '',
-          is_anonymous: false,
-          program_id: 'PRG-001',
+          is_anonymous: isAnon,
+          program_id: resolvedProgramId,
+          idempotency_key: idempotencyKey,
           payment_method: 'PAYMENT_GATEWAY',
           channel_code: 'MIDTRANS'
         };
 
         const response = await API.createDonationOrder(orderPayload);
         if (!response || !response.success) {
+          const errCode = String((response && response.error) || '').toUpperCase();
+          const errStatus = Number(response && response.statusCode) || 0;
+          const retryable = errStatus >= 500 || errStatus === 429 || errCode === 'LOCK_TIMEOUT' || errCode === 'BAD_GATEWAY';
+          if (!retryable) {
+            markAttemptCompleted();
+          }
           throw new Error(response?.message || 'Gagal membuat pesanan donasi di backend.');
         }
 
+        markAttemptCompleted();
         entry.transaction_id = response.order_id;
         entry.id = response.order_id;
         entry.note = 'Pesanan dibuat. Menunggu pembayaran di Snap...';
@@ -715,6 +1077,7 @@ const Donation = (function() {
         if (typeof console !== 'undefined' && typeof console.error === 'function') {
           console.error('Donation Midtrans submit error:', err);
         }
+        // Network/timeout errors keep lastAttemptContext.completed = false so retry reuses idempotencyKey
         const failureMessage = localizeSubmissionError(err);
         entry.status = STATUS.FAILED;
         entry.note = failureMessage;
@@ -734,45 +1097,73 @@ const Donation = (function() {
       }
     }
 
-    // ── BANK TRANSFER / WEBHOOK SIMULATION FLOW ────────────────────────────
+    // ── MANUAL BANK TRANSFER ORDER FLOW (Sprint 3.3.2b) ────────────────────
+    // Public donor form MUST NOT call /webhook/bank and never marks PAID/SUCCESS.
+    const bankIdempotencyKey = getOrCreateIdempotencyKey(input);
     try {
-      const response = await API.submitWebhookTransaction(payload);
-      const result = mapSubmissionResult(response);
+      if (typeof API === 'undefined' || typeof API.createBankTransferOrder !== 'function') {
+        markAttemptCompleted();
+        throw new Error('Kanal Transfer Bank belum tersedia saat ini. Silakan pilih metode Midtrans.');
+      }
 
-      entry.status = result.status;
-      entry.transaction_id = result.transactionId || entry.transaction_id;
-      entry.note = result.message;
-      saveHistory(history);
-      renderHistory();
-      renderStatus(result.status, entry, result.message);
+      const resolvedProgramId = String(input.programId || selectedProgramId || '').trim();
+      const bankOrderPayload = {
+        program_id: resolvedProgramId,
+        amount: input.amount,
+        channel_code: String(input.method || selectedBank || '').trim().toUpperCase(),
+        donor_name: isAnon ? 'Anonim' : input.name,
+        donor_email: input.email || '',
+        donor_phone: input.phone || '',
+        message_doa: input.message || '',
+        is_anonymous: isAnon,
+        idempotency_key: bankIdempotencyKey
+      };
 
-      if (result.status === STATUS.SUCCESS) {
-        showToast(
-          mode === 'live'
-            ? 'Donasi berhasil dikonfirmasi oleh backend LIVE.'
-            : 'Simulasi donasi berhasil disimpan (bukan uang nyata).',
-          'success'
-        );
-        resetForm();
-        if (typeof App !== 'undefined' && typeof App.refreshDashboard === 'function') {
-          App.refreshDashboard();
+      const bankRes = await API.createBankTransferOrder(bankOrderPayload);
+      if (!bankRes || !bankRes.success || !bankRes.destination_account) {
+        const errCode = String((bankRes && bankRes.error) || '').toUpperCase();
+        const errStatus = Number(bankRes && bankRes.statusCode) || 0;
+        const retryable = errStatus >= 500 || errStatus === 429 || errCode === 'LOCK_TIMEOUT' || errCode === 'BAD_GATEWAY';
+        if (!retryable) {
+          markAttemptCompleted();
         }
-      } else {
-        showToast('Donasi gagal: ' + result.message, 'error');
+        throw new Error((bankRes && bankRes.message) || 'Kanal Transfer Bank belum tersedia.');
       }
-    } catch (err) {
-      if (typeof console !== 'undefined' && typeof console.error === 'function') {
-        console.error('Donation submit error:', err);
-      }
-      const failureMessage = localizeSubmissionError(err);
 
-      entry.status = STATUS.FAILED;
-      entry.note = failureMessage;
+      markAttemptCompleted();
+      entry.transaction_id = bankRes.order_id;
+      entry.id = bankRes.order_id;
+      entry.amount = Number(bankRes.total_amount) || input.amount;
+      entry.bankInstruction = {
+        order_id: bankRes.order_id,
+        base_amount: bankRes.base_amount,
+        unique_code: bankRes.unique_code,
+        total_amount: bankRes.total_amount,
+        channel_code: bankRes.channel_code,
+        destination_account: bankRes.destination_account,
+        payment_status: bankRes.payment_status || 'INITIATED',
+        donation_status: bankRes.donation_status || 'PENDING',
+        expires_at: bankRes.expires_at || ''
+      };
+      entry.note = 'Menunggu transfer tepat ' + formatIDR(bankRes.total_amount) + ' sebelum ' + formatDateTime(bankRes.expires_at) + '.';
       saveHistory(history);
       renderHistory();
-      renderStatus(STATUS.FAILED, entry, failureMessage);
-
-      showToast('Donasi gagal: ' + failureMessage, 'error');
+      renderStatus(
+        STATUS.PENDING,
+        entry,
+        'Pesanan dibuat (' + bankRes.order_id + '). Silakan transfer tepat ' + formatIDR(bankRes.total_amount) + ' ke rekening tujuan di bawah ini.'
+      );
+      showToast('Pesanan Transfer Bank dibuat (' + bankRes.order_id + '). Status: PENDING.', 'info');
+      return;
+    } catch (bankErr) {
+      const bankErrMsg = (bankErr && bankErr.message) ? String(bankErr.message) : 'Kanal Transfer Bank belum tersedia.';
+      entry.status = STATUS.FAILED;
+      entry.note = bankErrMsg;
+      saveHistory(history);
+      renderHistory();
+      renderStatus(STATUS.FAILED, entry, bankErrMsg);
+      showToast(bankErrMsg, 'warning');
+      return;
     } finally {
       isSubmitting = false;
       if (confirmBtn) {
@@ -845,8 +1236,32 @@ const Donation = (function() {
     const nameInput = document.getElementById('donorName');
     if (nameInput) nameInput.addEventListener('input', () => clearFieldError('name'));
 
+    const tabBtnBank = document.getElementById('tabBtnBank');
+    if (tabBtnBank) {
+      tabBtnBank.addEventListener('click', () => setActiveChannel('BANK'));
+    }
+
+    const tabBtnMidtrans = document.getElementById('tabBtnMidtrans');
+    if (tabBtnMidtrans) {
+      tabBtnMidtrans.addEventListener('click', () => setActiveChannel('MIDTRANS'));
+    }
+
+    const bankSelect = document.getElementById('bankSelect');
+    if (bankSelect) {
+      bankSelect.addEventListener('change', () => {
+        selectedBank = bankSelect.value;
+        if (activeChannel === 'BANK') {
+          const methodInput = document.getElementById('paymentMethod');
+          if (methodInput) methodInput.value = bankSelect.value;
+          clearFieldError('method');
+        }
+      });
+    }
+
     const methodInput = document.getElementById('paymentMethod');
     if (methodInput) methodInput.addEventListener('change', () => clearFieldError('method'));
+
+    setActiveChannel('BANK');
 
     const messageInput = document.getElementById('donationMessage');
     if (messageInput) {
@@ -867,7 +1282,30 @@ const Donation = (function() {
     const clearBtn = document.getElementById('btnClearHistory');
     if (clearBtn) clearBtn.addEventListener('click', clearHistory);
 
+    const programSelect = document.getElementById('programSelect');
+    if (programSelect) {
+      programSelect.addEventListener('change', () => {
+        const val = String(programSelect.value || '').trim();
+        const selectedOpt = programSelect.options && programSelect.selectedIndex >= 0
+          ? programSelect.options[programSelect.selectedIndex]
+          : null;
+        const rawTitle = selectedOpt && val ? selectedOpt.textContent.replace(/\s*\([^)]+\)\s*$/, '').trim() : '';
+        setSelectedProgram(val, rawTitle);
+        clearFieldError('programId');
+      });
+    }
+
+    const anonCheckbox = document.getElementById('donorAnonymous');
+    if (anonCheckbox) {
+      anonCheckbox.addEventListener('change', () => {
+        clearFieldError('name');
+      });
+    }
+
     refreshModeBanner();
+    renderSelectedProgramBanner();
+    renderAvailableBankChannels([]);
+    loadAvailableBankChannels();
     renderHistory();
   }
 
@@ -877,6 +1315,7 @@ const Donation = (function() {
 
   function openSnapModal(order) {
     activeSnapOrder = order;
+    if (typeof document === 'undefined') return;
     const modal = document.getElementById('midtransSnapModal');
     if (!modal) return;
     const amtEl = document.getElementById('snapModalAmount');
@@ -889,6 +1328,7 @@ const Donation = (function() {
   }
 
   function closeSnapModal() {
+    if (typeof document === 'undefined') return;
     const modal = document.getElementById('midtransSnapModal');
     if (modal) modal.style.display = 'none';
   }
@@ -923,14 +1363,18 @@ const Donation = (function() {
         transaction_type: 'CREDIT',
         transaction_category: 'DONATION',
         amount: grossAmount,
-        description: 'Donasi Beasiswa IKA UPI (Midtrans Sandbox)',
+        description: 'Donasi Bantuan Pendidikan (Midtrans Sandbox)',
         account_alias: 'MIDTRANS-GATEWAY',
         source: 'MIDTRANS_WEBHOOK',
         verification_status: 'VERIFIED',
         processing_status: 'PROCESSED',
         source_message_id: orderId
       };
-      await API.submitWebhookTransaction(localTx);
+      if (typeof API.recordLocalDemoTransaction === 'function') {
+        await API.recordLocalDemoTransaction(localTx);
+      } else if (typeof API.submitWebhookTransaction === 'function') {
+        await API.submitWebhookTransaction(localTx);
+      }
     }
 
     await handleSnapCallback(actionType, orderId);
@@ -1010,6 +1454,8 @@ const Donation = (function() {
     init,
     refreshModeBanner,
     renderHistory,
+    setPendingInput,
+    getPendingInput,
     openConfirmModal,
     closeConfirmModal,
     confirmDonation,
@@ -1018,6 +1464,22 @@ const Donation = (function() {
     simulateSnapAction,
     handleSnapCallback,
     verifyBackendPaymentStatus,
+    getActiveChannel,
+    setActiveChannel,
+    getSelectedBank,
+    setSelectedBank,
+    getAvailableBankChannels,
+    renderAvailableBankChannels,
+    loadAvailableBankChannels,
+    setSelectedProgram,
+    getSelectedProgramId,
+    getSelectedProgramTitle,
+    populateProgramSelect,
+    renderSelectedProgramBanner,
+    getOrCreateIdempotencyKey,
+    resetIdempotencyContext,
+    readFormInput,
+    resetForm,
     // Pure helpers for automated tests
     formatIDR,
     parseAmount,

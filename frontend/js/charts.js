@@ -4,6 +4,7 @@
 
 const DashboardCharts = (function() {
   let bankDoughnutChart = null;
+  let publicBankDoughnutChart = null;
   let donationTrendChart = null;
 
   // Format currency for Chart tooltips & ticks
@@ -20,23 +21,18 @@ const DashboardCharts = (function() {
     return 'Rp ' + value.toLocaleString('id-ID');
   }
 
-  /**
-   * Render or update the Bank Breakdown Doughnut Chart
-   */
-  function renderBankChart(bankData) {
-    const canvas = document.getElementById('bankChartCanvas');
-    if (!canvas) return;
-
-    const ctx = canvas.getContext('2d');
-    const labels = ['BRI (Uji Siap)', 'Bank Jago (Uji Siap)', 'BCA', 'Mandiri', 'BNI', 'BSI', 'Lainnya'];
+  function buildBankDataset(bankData) {
+    const src = bankData || {};
+    const labels = ['BRI', 'Bank Jago', 'BCA', 'Mandiri', 'BNI', 'BSI', 'Midtrans', 'Lainnya'];
     const data = [
-      bankData.BRI || 0,
-      bankData.JAGO || 0,
-      bankData.BCA || 0,
-      bankData.MANDIRI || bankData.Mandiri || 0,
-      bankData.BNI || 0,
-      bankData.BSI || 0,
-      bankData.OTHER || 0
+      src.BRI || 0,
+      src.JAGO || 0,
+      src.BCA || 0,
+      src.MANDIRI || src.Mandiri || 0,
+      src.BNI || 0,
+      src.BSI || 0,
+      src.MIDTRANS || src.Midtrans || 0,
+      src.OTHER || 0
     ];
 
     const colors = [
@@ -46,10 +42,52 @@ const DashboardCharts = (function() {
       '#002D62', // Mandiri Navy
       '#E05A10', // BNI Orange
       '#00A39D', // BSI Emerald
+      '#059669', // Midtrans Green
       '#94A3B8'  // Other / unknown bank
     ];
 
+    return { labels, data, colors };
+  }
+
+  function createDoughnutOptions() {
+    return {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: {
+          position: 'bottom',
+          labels: {
+            boxWidth: 12,
+            padding: 16,
+            font: { family: 'Inter, system-ui, sans-serif', size: 12 }
+          }
+        },
+        tooltip: {
+          callbacks: {
+            label: function(context) {
+              const label = context.label || '';
+              const value = context.parsed || 0;
+              return ` ${label}: Rp ${value.toLocaleString('id-ID')}`;
+            }
+          }
+        }
+      },
+      cutout: '70%'
+    };
+  }
+
+  /**
+   * Render or update the Bank Breakdown Doughnut Chart
+   */
+  function renderBankChart(bankData) {
+    const canvas = document.getElementById('bankChartCanvas');
+    if (!canvas || typeof Chart === 'undefined') return;
+
+    const ctx = canvas.getContext('2d');
+    const { labels, data, colors } = buildBankDataset(bankData);
+
     if (bankDoughnutChart) {
+      bankDoughnutChart.data.labels = labels;
       bankDoughnutChart.data.datasets[0].data = data;
       bankDoughnutChart.update();
       return;
@@ -67,30 +105,40 @@ const DashboardCharts = (function() {
           hoverOffset: 6
         }]
       },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: {
-          legend: {
-            position: 'bottom',
-            labels: {
-              boxWidth: 12,
-              padding: 16,
-              font: { family: 'Inter, system-ui, sans-serif', size: 12 }
-            }
-          },
-          tooltip: {
-            callbacks: {
-              label: function(context) {
-                const label = context.label || '';
-                const value = context.parsed || 0;
-                return ` ${label}: Rp ${value.toLocaleString('id-ID')}`;
-              }
-            }
-          }
-        },
-        cutout: '70%'
-      }
+      options: createDoughnutOptions()
+    });
+  }
+
+  /**
+   * Render or update the Public Transparency Bank Breakdown Chart
+   */
+  function renderPublicBankChart(bankData) {
+    const canvas = document.getElementById('publicBankChartCanvas');
+    if (!canvas || typeof Chart === 'undefined') return;
+
+    const ctx = canvas.getContext('2d');
+    const { labels, data, colors } = buildBankDataset(bankData);
+
+    if (publicBankDoughnutChart) {
+      publicBankDoughnutChart.data.labels = labels;
+      publicBankDoughnutChart.data.datasets[0].data = data;
+      publicBankDoughnutChart.update();
+      return;
+    }
+
+    publicBankDoughnutChart = new Chart(ctx, {
+      type: 'doughnut',
+      data: {
+        labels: labels,
+        datasets: [{
+          data: data,
+          backgroundColor: colors,
+          borderWidth: 2,
+          borderColor: '#ffffff',
+          hoverOffset: 6
+        }]
+      },
+      options: createDoughnutOptions()
     });
   }
 
@@ -194,6 +242,13 @@ const DashboardCharts = (function() {
     });
   }
 
+  function clearPublic() {
+    if (publicBankDoughnutChart) {
+      publicBankDoughnutChart.destroy();
+      publicBankDoughnutChart = null;
+    }
+  }
+
   function clear() {
     if (bankDoughnutChart) {
       bankDoughnutChart.destroy();
@@ -207,7 +262,9 @@ const DashboardCharts = (function() {
 
   return {
     renderBankChart,
+    renderPublicBankChart,
     renderTrendChart,
+    clearPublic,
     clear
   };
 })();

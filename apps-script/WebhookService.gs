@@ -54,7 +54,9 @@ var WebhookService = (function() {
    * Milestone 3.2 Update: Prioritizes POST JSON body secret over URL query string
    * to eliminate credential leakage in server/proxy request logs.
    */
-  function authorizeRequest(e, payload) {
+  function authorizeRequest(e, payload, options) {
+    var opts = options || {};
+    var allowQuerySecret = opts.allowQuerySecret !== false;
     var configuredSecret = getConfigProperty(CONFIG.PROP_KEYS.WEBHOOK_SECRET_KEY);
 
     // Fail closed: tanpa secret terkonfigurasi, semua akses ditolak.
@@ -72,17 +74,17 @@ var WebhookService = (function() {
       providedSecret = payload.gateway_secret || payload.secret || payload.api_key;
     }
 
-    // 2. Check query parameter fallback (for backward compatibility only)
-    if (!providedSecret && e && e.parameter) {
-      providedSecret = e.parameter.key || e.parameter.secret || e.parameter.api_key;
-    }
-
-    // 3. Try reading from headers if available in environment
+    // 2. Check headers if available in environment
     if (!providedSecret && e && e.headers) {
       providedSecret = e.headers['x-webhook-secret'] || e.headers['X-Webhook-Secret'] || e.headers['authorization'];
       if (providedSecret && providedSecret.indexOf('Bearer ') === 0) {
         providedSecret = providedSecret.substring(7);
       }
+    }
+
+    // 3. Query parameter fallback ONLY when explicitly allowed (forbidden for BFF/internal routes)
+    if (!providedSecret && allowQuerySecret && e && e.parameter) {
+      providedSecret = e.parameter.key || e.parameter.secret || e.parameter.api_key;
     }
 
     if (providedSecret === configuredSecret) {

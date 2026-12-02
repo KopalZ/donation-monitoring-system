@@ -9,8 +9,14 @@ document.addEventListener('DOMContentLoaded', () => {
 const App = (function() {
   let currentTransactions = [];
   let currentSummary = null;
-  let activeTab = 'overview'; // 'overview', 'transactions', 'simulator', 'settings'
-  let publicDonorMode = false; // true while an unauthenticated visitor continues as public donor (donation view only)
+  let activeTab = 'home'; // Public default: 'home', 'programs', 'program-detail', 'transparency', 'donation', 'check-status'
+  let viewingLoginGate = false;
+  let publicDonorMode = false; // true while an unauthenticated visitor opens donation form from login gate
+  let currentPrograms = [];
+  let selectedDetailProgram = null;
+  const PUBLIC_TABS = ['home', 'programs', 'program-detail', 'transparency', 'donation', 'check-status'];
+  const MANAGER_TABS = ['overview', 'transactions', 'reconciliation', 'simulator', 'settings'];
+  let activeManualReconDetail = null;
 
   // Format IDR helper
   function formatIDR(amount) {
@@ -109,25 +115,35 @@ const App = (function() {
       renderAuthUI(state, user, error);
       updateNavVisibility();
 
-      // After a successful login, reload dashboard data for the revealed view
+      // After an explicit login from the login gate, move to allowed dashboard tab
       if (state === 'authenticated') {
-        refreshDashboard();
+        if (viewingLoginGate) {
+          viewingLoginGate = false;
+          navigateToAllowedTab();
+        } else if (activeTab === 'overview' || activeTab === 'transactions') {
+          refreshDashboard();
+        }
+      } else if (state === 'unauthenticated' && MANAGER_TABS.indexOf(activeTab) !== -1) {
+        activeTab = 'home';
+        viewingLoginGate = false;
+        applyAuthGate('unauthenticated');
       }
 
-      // If user became unauthenticated or role changed, check if activeTab is still allowed
+      // If user is authenticated and role changed, verify if activeTab is still allowed in LIVE mode
       const isLive = API.getConfig().mode === 'live';
-      if (isLive) {
+      if (isLive && state === 'authenticated') {
         if (activeTab === 'overview' && !Auth.hasPermission('VIEW_FINANCIAL_SUMMARY')) {
           showForbiddenView('VIEW_FINANCIAL_SUMMARY', 'Ringkasan Keuangan Internal');
         } else if (activeTab === 'transactions' && !Auth.hasPermission('VIEW_TRANSACTIONS')) {
           showForbiddenView('VIEW_TRANSACTIONS', 'Daftar Mutasi Transaksi');
+        } else if (activeTab === 'reconciliation' && !Auth.hasPermission('RECONCILE_MUTATION')) {
+          showForbiddenView('RECONCILE_MUTATION', 'Antrean Rekonsiliasi Manual');
         }
       }
     });
 
-    // Lock the chrome immediately (before session check resolves) so
-    // internal views never flash for unauthenticated visitors.
-    applyAuthGate('loading');
+    // Keep public views accessible immediately while Auth.init resolves in background
+    applyAuthGate('unauthenticated');
 
     // Initialize Auth session check
     Auth.init().then(() => {
@@ -157,64 +173,80 @@ const App = (function() {
   }
 
   /**
-   * Authentication Gate
-   * While the user is unauthenticated, the sidebar, topbar and all internal
-   * views are hidden (via body.gate-locked) and only the Login Gate is shown.
-   * Visitors may continue as "Donatur Publik" to reach the donation form only.
+   * Dual-Persona View & Authentication Gate
+   * Public tabs (home, programs, transparency, donation, check-status) remain
+   * accessible without login. Manager tabs require authenticated session.
    */
   function applyAuthGate(state) {
     const isAuthenticated = state === 'authenticated';
     const body = document.body;
-    if (body && body.classList && typeof body.classList.add === 'function') {
-      if (isAuthenticated) {
-        body.classList.remove('gate-locked');
-      } else {
-        body.classList.add('gate-locked');
-      }
+    if (body && body.classList && typeof body.classList.remove === 'function') {
+      body.classList.remove('gate-locked');
     }
 
     const loginSection = document.getElementById('section-login');
     const banner = document.getElementById('publicDonorBanner');
+    const forbiddenSec = document.getElementById('section-forbidden');
 
     if (isAuthenticated) {
       publicDonorMode = false;
-      if (loginSection) loginSection.classList.add('hidden');
       if (banner) banner.classList.add('hidden');
-      const activeSection = document.getElementById(`section-${activeTab}`);
-      if (activeSection) activeSection.classList.remove('hidden');
+      if (!viewingLoginGate) {
+        if (loginSection) loginSection.classList.add('hidden');
+        const activeSection = document.getElementById(`section-${activeTab}`);
+        if (activeSection) activeSection.classList.remove('hidden');
+      }
       return;
     }
 
-    // Unauthenticated / loading / error: hide every internal view first
+    // Unauthenticated / loading / error: allow public sections, protect manager sections
     const sections = document.querySelectorAll('.view-section');
     if (sections && sections.length) {
       for (let i = 0; i < sections.length; i++) {
         if (sections[i] && sections[i].classList) sections[i].classList.add('hidden');
       }
     }
-    const forbiddenSec = document.getElementById('section-forbidden');
     if (forbiddenSec) forbiddenSec.classList.add('hidden');
 
-    if (publicDonorMode) {
-      const donationSec = document.getElementById('section-donation');
-      if (donationSec) donationSec.classList.remove('hidden');
-      if (banner) banner.classList.remove('hidden');
-      if (loginSection) loginSection.classList.add('hidden');
-    } else {
+    if (viewingLoginGate || MANAGER_TABS.indexOf(activeTab) !== -1) {
       if (banner) banner.classList.add('hidden');
       if (loginSection) loginSection.classList.remove('hidden');
+      return;
+    }
+
+    const targetTab = PUBLIC_TABS.indexOf(activeTab) !== -1 ? activeTab : 'home';
+    activeTab = targetTab;
+    updateNavActiveTab(targetTab);
+    const activePublicSec = document.getElementById(`section-${targetTab}`);
+    if (activePublicSec) activePublicSec.classList.remove('hidden');
+
+    if (banner) {
+      if (targetTab === 'donation') banner.classList.remove('hidden');
+      else banner.classList.add('hidden');
     }
   }
 
   function showLoginGate() {
+    viewingLoginGate = true;
     publicDonorMode = false;
-    applyAuthGate('unauthenticated');
+    document.querySelectorAll('.view-section').forEach(sec => {
+      if (sec && sec.classList) sec.classList.add('hidden');
+    });
+    const forbiddenSec = document.getElementById('section-forbidden');
+    if (forbiddenSec) forbiddenSec.classList.add('hidden');
+    const loginSection = document.getElementById('section-login');
+    if (loginSection) loginSection.classList.remove('hidden');
+    const sidebar = document.querySelector('.sidebar');
+    if (sidebar) sidebar.classList.remove('open');
+    if (typeof Auth !== 'undefined' && typeof Auth.initGoogleIdentityServices === 'function') {
+      Auth.initGoogleIdentityServices('googleSignInBtnContainer');
+    }
   }
 
   function enterPublicDonorMode() {
     publicDonorMode = true;
+    viewingLoginGate = false;
     switchTab('donation');
-    applyAuthGate('unauthenticated');
     showToast('Mode Donatur Publik — Anda dapat berdonasi tanpa login.', 'info');
   }
 
@@ -247,23 +279,20 @@ const App = (function() {
 
   function switchTab(tabId) {
     const isLive = API.getConfig().mode === 'live';
+    const isPublicTab = PUBLIC_TABS.indexOf(tabId) !== -1;
 
-    // Unauthenticated visitors may only open the public donation view;
-    // everything else returns to the Login Gate.
+    // Manager views require authentication; public views never force login.
     const loggedOut = typeof Auth !== 'undefined' && Auth.getState() !== 'authenticated';
-    if (loggedOut) {
-      if (tabId === 'donation') {
-        publicDonorMode = true;
-      } else {
-        showLoginGate();
-        return;
-      }
+    if (loggedOut && !isPublicTab) {
+      showLoginGate();
+      return;
     }
 
-    // Enforce RBAC in LIVE mode
-    if (isLive && typeof Auth !== 'undefined') {
+    // Enforce RBAC in LIVE mode for authenticated users accessing manager routes
+    if (isLive && !isPublicTab && typeof Auth !== 'undefined') {
       if (tabId === 'overview' && !Auth.hasPermission('VIEW_FINANCIAL_SUMMARY')) {
         activeTab = tabId;
+        viewingLoginGate = false;
         updateNavActiveTab(tabId);
         showForbiddenView('VIEW_FINANCIAL_SUMMARY', 'Ringkasan Keuangan Internal (Butuh Role: EXECUTIVE, TREASURER, atau ADMIN)');
         const sidebar = document.querySelector('.sidebar');
@@ -272,20 +301,33 @@ const App = (function() {
       }
       if (tabId === 'transactions' && !Auth.hasPermission('VIEW_TRANSACTIONS')) {
         activeTab = tabId;
+        viewingLoginGate = false;
         updateNavActiveTab(tabId);
         showForbiddenView('VIEW_TRANSACTIONS', 'Daftar Mutasi Transaksi Bank (Butuh Role: TREASURER atau ADMIN)');
         const sidebar = document.querySelector('.sidebar');
         if (sidebar) sidebar.classList.remove('open');
         return;
       }
+      if (tabId === 'reconciliation' && !Auth.hasPermission('RECONCILE_MUTATION')) {
+        activeTab = tabId;
+        viewingLoginGate = false;
+        updateNavActiveTab(tabId);
+        showForbiddenView('RECONCILE_MUTATION', 'Antrean Rekonsiliasi Manual (Butuh Role: TREASURER atau ADMIN)');
+        const sidebar = document.querySelector('.sidebar');
+        if (sidebar) sidebar.classList.remove('open');
+        return;
+      }
     }
 
+    viewingLoginGate = false;
     activeTab = tabId;
     updateNavActiveTab(tabId);
 
-    // Hide forbidden section
+    // Hide forbidden and login sections
     const forbiddenSec = document.getElementById('section-forbidden');
     if (forbiddenSec) forbiddenSec.classList.add('hidden');
+    const loginSec = document.getElementById('section-login');
+    if (loginSec) loginSec.classList.add('hidden');
 
     // Update active section
     document.querySelectorAll('.view-section').forEach(sec => {
@@ -293,26 +335,43 @@ const App = (function() {
       else sec.classList.add('hidden');
     });
 
+    // Show public donor banner when unauthenticated visitor opens donation tab
+    const banner = document.getElementById('publicDonorBanner');
+    if (banner) {
+      if (tabId === 'donation' && loggedOut) banner.classList.remove('hidden');
+      else banner.classList.add('hidden');
+    }
+
     // Close mobile menu if open
     const sidebar = document.querySelector('.sidebar');
     if (sidebar) sidebar.classList.remove('open');
 
     // Trigger specific tab refreshes
-    if (tabId === 'transactions') {
+    if (tabId === 'programs') {
+      loadProgramsCatalog();
+    } else if (tabId === 'transparency') {
+      loadPublicTransparency();
+    } else if (tabId === 'transactions') {
       applyFilters();
+    } else if (tabId === 'reconciliation') {
+      loadReconciliationQueue();
     } else if (tabId === 'overview') {
       refreshDashboard();
     } else if (tabId === 'donation') {
       if (typeof Donation !== 'undefined' && typeof Donation.refreshModeBanner === 'function') {
         Donation.refreshModeBanner();
+        if (typeof Donation.renderSelectedProgramBanner === 'function') {
+          Donation.renderSelectedProgramBanner();
+        }
         Donation.renderHistory();
       }
     }
   }
 
   function updateNavActiveTab(tabId) {
+    const navTarget = tabId === 'program-detail' ? 'programs' : tabId;
     document.querySelectorAll('.nav-item').forEach(b => {
-      if (b.dataset.tab === tabId) b.classList.add('active');
+      if (b.dataset.tab === navTarget) b.classList.add('active');
       else b.classList.remove('active');
     });
   }
@@ -464,12 +523,18 @@ const App = (function() {
     try {
       const res = await Auth.logout();
       if (res && res.success) {
-        showToast('Berhasil keluar dari sistem.', 'success');
-        // Re-render the Google Sign-In button on the gate and return to it
+        currentSummary = null;
+        currentTransactions = [];
+        if (typeof DashboardCharts !== 'undefined' && DashboardCharts.clear) {
+          DashboardCharts.clear();
+        }
+        viewingLoginGate = false;
+        showToast('Berhasil keluar dari portal pengelola.', 'success');
         if (typeof Auth.initGoogleIdentityServices === 'function') {
           Auth.initGoogleIdentityServices('googleSignInBtnContainer');
         }
-        showLoginGate();
+        // Return cleanly to public landing page so logout never blocks public access
+        switchTab('home');
       } else {
         const msg = (res && res.message) ? res.message : 'Pencabutan sesi di server gagal.';
         showToast(`Logout gagal: ${msg}`, 'error');
@@ -887,7 +952,7 @@ const App = (function() {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `donasi_beasiswa_upi_${new Date().toISOString().split('T')[0]}.csv`);
+    link.setAttribute('download', `donasi_pendidikan_${new Date().toISOString().split('T')[0]}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -908,6 +973,12 @@ const App = (function() {
     const modal = document.getElementById('reconcileModal');
     if (!modal) return;
 
+    const txRecord = (currentTransactions || []).find(t => t.transaction_id === txId) ||
+      ((currentSummary && Array.isArray(currentSummary.recent_transactions))
+        ? currentSummary.recent_transactions.find(t => t.transaction_id === txId)
+        : null);
+    const isGmailAuto = Boolean(txRecord && String(txRecord.source || '').toUpperCase() === 'GMAIL_AUTO');
+
     const idEl = document.getElementById('modalTxId');
     if (idEl) idEl.textContent = txId;
 
@@ -915,7 +986,16 @@ const App = (function() {
     if (statusEl) statusEl.innerHTML = renderStatusBadge(currentStatus);
 
     const selectEl = document.getElementById('selectNewStatus');
-    if (selectEl) selectEl.value = currentStatus;
+    if (selectEl) {
+      const verifiedOpt = selectEl.querySelector ? selectEl.querySelector('option[value="VERIFIED"]') : null;
+      if (verifiedOpt) {
+        verifiedOpt.disabled = isGmailAuto;
+      }
+      selectEl.value = (isGmailAuto && currentStatus === 'UNVERIFIED') ? 'NEEDS_REVIEW' : currentStatus;
+    }
+    if (isGmailAuto) {
+      showToast('Transaksi GMAIL_AUTO harus dipadankan dengan payment_id melalui menu Review Queue Rekonsiliasi untuk status VERIFIED.', 'info');
+    }
 
     modal.dataset.txId = txId;
     modal.classList.add('active');
@@ -1153,12 +1233,574 @@ const App = (function() {
     }
   }
 
+  /**
+   * Public Programs Catalog Loader (GET /api/programs)
+   * Strictly renders loading, empty, or error states without fabricating data.
+   */
+  async function loadProgramsCatalog() {
+    const statusEl = document.getElementById('programsStatusBanner');
+    const emptyEl = document.getElementById('programsEmptyState');
+    const gridEl = document.getElementById('programsCatalogGrid');
+
+    if (statusEl) {
+      statusEl.className = 'transparency-notice notice-loading';
+      statusEl.textContent = 'Memuat daftar program bantuan pendidikan dari server...';
+    }
+    if (emptyEl && emptyEl.classList) emptyEl.classList.add('hidden');
+    if (gridEl) gridEl.innerHTML = '';
+
+    if (typeof API === 'undefined' || typeof API.fetchPrograms !== 'function') {
+      if (statusEl) {
+        statusEl.className = 'transparency-notice notice-error';
+        statusEl.textContent = 'Layanan katalog program belum siap di browser ini.';
+      }
+      return;
+    }
+
+    try {
+      const programs = await API.fetchPrograms();
+      currentPrograms = Array.isArray(programs) ? programs : [];
+
+      if (typeof Donation !== 'undefined' && typeof Donation.populateProgramSelect === 'function') {
+        Donation.populateProgramSelect(currentPrograms);
+      }
+
+      if (currentPrograms.length === 0) {
+        if (statusEl) {
+          statusEl.className = 'transparency-notice';
+          statusEl.textContent = 'Belum ada program bantuan pendidikan yang aktif saat ini.';
+        }
+        if (emptyEl && emptyEl.classList) emptyEl.classList.remove('hidden');
+        return;
+      }
+
+      if (statusEl) {
+        statusEl.className = 'transparency-notice notice-success';
+        statusEl.textContent = `Menampilkan ${currentPrograms.length} program bantuan pendidikan aktif.`;
+      }
+
+      if (gridEl) {
+        gridEl.innerHTML = currentPrograms.map(prog => {
+          const safeId = escapeHtml(prog.id || '');
+          const safeTitle = escapeHtml(prog.title || 'Program Bantuan');
+          const safeCategory = escapeHtml(prog.category || 'Pendidikan');
+          const rawDesc = String(prog.description || '');
+          const shortDesc = escapeHtml(rawDesc.length > 120 ? rawDesc.slice(0, 117) + '...' : rawDesc);
+          const targetAmt = Number(prog.target_amount) || 0;
+          const collectedAmt = Number(prog.collected_amount) || 0;
+          const pct = Math.max(0, Math.min(100, Number(prog.progress_percentage) || 0));
+
+          return `
+            <article class="card program-card" data-program-id="${safeId}">
+              <div class="program-card-top">
+                <span class="badge badge-unverified">${safeCategory}</span>
+                <span class="badge badge-verified">Aktif</span>
+              </div>
+              <h4 class="program-card-title">${safeTitle}</h4>
+              <p class="program-card-desc">${shortDesc || 'Tidak ada deskripsi singkat.'}</p>
+              <div class="program-card-progress">
+                <div class="program-card-amounts">
+                  <span>Terkumpul: <strong>${formatIDR(collectedAmt)}</strong></span>
+                  <span>Target: <strong>${formatIDR(targetAmt)}</strong></span>
+                </div>
+                <div class="progress-track">
+                  <div class="progress-fill" style="width: ${pct}%;"></div>
+                </div>
+                <div class="program-card-pct">${pct.toFixed(1)}% tercapai</div>
+              </div>
+              <div class="program-card-actions">
+                <button type="button" class="btn-outline" onclick="App.openProgramDetail('${safeId}')">Lihat Detail</button>
+                <button type="button" class="btn-primary" onclick="App.selectProgramAndDonate('${safeId}', '${safeTitle.replace(/'/g, '&#39;')}')">💝 Donasi</button>
+              </div>
+            </article>
+          `;
+        }).join('');
+      }
+    } catch (err) {
+      currentPrograms = [];
+      if (gridEl) gridEl.innerHTML = '';
+      if (emptyEl && emptyEl.classList) emptyEl.classList.add('hidden');
+      if (statusEl) {
+        statusEl.className = 'transparency-notice notice-error';
+        statusEl.textContent = `Gagal memuat daftar program (${err.message || 'backend belum terjangkau'}). Halaman ini tidak menampilkan data simulasi sebagai katalog nyata.`;
+      }
+    }
+  }
+
+  function openProgramDetail(programId) {
+    switchTab('program-detail');
+    return loadProgramDetail(programId);
+  }
+
+  /**
+   * Public Program Detail Loader (GET /api/program_detail?id=...)
+   */
+  async function loadProgramDetail(programId) {
+    const statusEl = document.getElementById('programDetailStatusBanner');
+    const contentEl = document.getElementById('programDetailContent');
+    const titleEl = document.getElementById('detailProgramTitle');
+    const descEl = document.getElementById('detailProgramDescription');
+    const catEl = document.getElementById('detailProgramCategory');
+    const badgeStatusEl = document.getElementById('detailProgramStatus');
+    const codeEl = document.getElementById('detailProgramCode');
+    const collectedEl = document.getElementById('detailCollectedAmount');
+    const targetEl = document.getElementById('detailTargetAmount');
+    const pctEl = document.getElementById('detailProgressPercent');
+    const fillEl = document.getElementById('detailProgressBarFill');
+    const periodEl = document.getElementById('detailProgramPeriod');
+    const donorsEl = document.getElementById('detailRecentDonorsList');
+
+    selectedDetailProgram = null;
+    if (contentEl && contentEl.classList) contentEl.classList.add('hidden');
+    if (statusEl) {
+      statusEl.className = 'transparency-notice notice-loading';
+      if (statusEl.classList) statusEl.classList.remove('hidden');
+      statusEl.textContent = 'Memuat detail program bantuan...';
+    }
+
+    if (typeof API === 'undefined' || typeof API.fetchProgramDetail !== 'function') {
+      if (statusEl) {
+        statusEl.className = 'transparency-notice notice-error';
+        statusEl.textContent = 'Layanan detail program belum siap di browser ini.';
+      }
+      return;
+    }
+
+    try {
+      const detail = await API.fetchProgramDetail(programId);
+      selectedDetailProgram = detail;
+
+      const pct = Math.max(0, Math.min(100, Number(detail.progress_percentage) || 0));
+      if (titleEl) titleEl.textContent = detail.title || '-';
+      if (descEl) descEl.textContent = detail.description || '-';
+      if (catEl) catEl.textContent = detail.category || 'Pendidikan';
+      if (badgeStatusEl) badgeStatusEl.textContent = detail.is_active ? 'Aktif' : 'Tidak Aktif';
+      if (codeEl) codeEl.textContent = detail.code ? `${detail.id} • ${detail.code}` : (detail.id || '-');
+      if (collectedEl) collectedEl.textContent = formatIDR(detail.collected_amount || 0);
+      if (targetEl) targetEl.textContent = formatIDR(detail.target_amount || 0);
+      if (pctEl) pctEl.textContent = `${pct.toFixed(1)}%`;
+      if (fillEl && fillEl.style) fillEl.style.width = `${pct}%`;
+      if (periodEl) {
+        const start = detail.start_date ? String(detail.start_date).split('T')[0] : '-';
+        const end = detail.end_date ? String(detail.end_date).split('T')[0] : '-';
+        periodEl.textContent = `Periode Program: ${start} s/d ${end}`;
+      }
+
+      if (donorsEl) {
+        const donors = Array.isArray(detail.recent_donors) ? detail.recent_donors : [];
+        if (donors.length === 0) {
+          donorsEl.innerHTML = '<div class="empty-state">Belum ada donasi terkonfirmasi untuk program ini.</div>';
+        } else {
+          donorsEl.innerHTML = donors.map(d => {
+            const safeName = escapeHtml(d.display_name || 'Anonim');
+            const safeTime = escapeHtml(d.time_ago || '');
+            const safeDoa = d.message_doa ? `<div class="donor-doa">“${escapeHtml(d.message_doa)}”</div>` : '';
+            const alumniBadge = d.is_alumni ? '<span class="badge badge-unverified" style="font-size:10px;">Alumni</span>' : '';
+            return `
+              <div class="donor-item">
+                <div class="donor-item-top">
+                  <div class="donor-name-wrap"><strong>${safeName}</strong> ${alumniBadge}</div>
+                  <div class="donor-amount">${formatIDR(d.amount || 0)}</div>
+                </div>
+                <div class="donor-time">${safeTime}</div>
+                ${safeDoa}
+              </div>
+            `;
+          }).join('');
+        }
+      }
+
+      if (statusEl && statusEl.classList) statusEl.classList.add('hidden');
+      if (contentEl && contentEl.classList) contentEl.classList.remove('hidden');
+    } catch (err) {
+      selectedDetailProgram = null;
+      if (contentEl && contentEl.classList) contentEl.classList.add('hidden');
+      if (statusEl) {
+        statusEl.className = 'transparency-notice notice-error';
+        if (statusEl.classList) statusEl.classList.remove('hidden');
+        statusEl.textContent = `Gagal memuat detail program (${err.message || 'program tidak ditemukan'}).`;
+      }
+    }
+  }
+
+  function selectProgramAndDonate(programId, programTitle) {
+    if (typeof Donation !== 'undefined' && typeof Donation.setSelectedProgram === 'function') {
+      Donation.setSelectedProgram(programId, programTitle);
+    }
+    switchTab('donation');
+  }
+
+  function donateToSelectedProgram() {
+    if (!selectedDetailProgram || !selectedDetailProgram.id) {
+      showToast('Pilih program bantuan terlebih dahulu.', 'warning');
+      return;
+    }
+    selectProgramAndDonate(selectedDetailProgram.id, selectedDetailProgram.title || '');
+  }
+
+  /**
+   * Public Transparency Dashboard Loader (/api/public_stats)
+   * Strictly refuses to render synthetic/mock numbers on error or offline state.
+   */
+  async function loadPublicTransparency() {
+    const noticeEl = document.getElementById('publicTransparencyNotice');
+    const metaEl = document.getElementById('publicStatsMeta');
+    const totalEl = document.getElementById('pubTotalAccumulated');
+    const todayEl = document.getElementById('pubDonationsToday');
+    const countEl = document.getElementById('pubIncomingCount');
+    const ratioEl = document.getElementById('pubVerifiedRatio');
+    const emptyChartEl = document.getElementById('publicChartEmptyState');
+    const chartWrapperEl = document.getElementById('publicChartWrapper');
+
+    const resetPlaceholders = () => {
+      if (totalEl) totalEl.textContent = '—';
+      if (todayEl) todayEl.textContent = '—';
+      if (countEl) countEl.textContent = '—';
+      if (ratioEl) ratioEl.textContent = '—';
+      if (metaEl) metaEl.textContent = 'Pembaruan terakhir: Belum tersedia';
+      if (chartWrapperEl && chartWrapperEl.classList) chartWrapperEl.classList.add('hidden');
+      if (emptyChartEl && emptyChartEl.classList) emptyChartEl.classList.remove('hidden');
+      if (typeof DashboardCharts !== 'undefined' && typeof DashboardCharts.clearPublic === 'function') {
+        DashboardCharts.clearPublic();
+      }
+    };
+
+    if (noticeEl) {
+      noticeEl.className = 'transparency-notice notice-loading';
+      noticeEl.textContent = 'Memuat data statistik publik nyata dari backend...';
+    }
+    resetPlaceholders();
+
+    if (typeof API === 'undefined' || typeof API.fetchPublicStats !== 'function') {
+      if (noticeEl) {
+        noticeEl.className = 'transparency-notice notice-error';
+        noticeEl.textContent = 'Layanan statistik publik belum siap di browser ini.';
+      }
+      return;
+    }
+
+    try {
+      const stats = await API.fetchPublicStats();
+      if (totalEl) totalEl.textContent = formatIDR(stats.total_accumulated_donations || 0);
+      if (todayEl) todayEl.textContent = formatIDR(stats.donations_today || 0);
+      if (countEl) countEl.textContent = `${Number(stats.total_incoming_transactions) || 0} Transaksi`;
+      if (ratioEl) ratioEl.textContent = escapeHtml(stats.verified_ratio || '0 / 0');
+      if (metaEl) {
+        const updatedText = stats.updated_at ? formatDateWIB(stats.updated_at) : '-';
+        metaEl.textContent = `Pembaruan terakhir: ${updatedText} • Lingkungan: ${stats.environment || '-'}`;
+      }
+      if (noticeEl) {
+        noticeEl.className = 'transparency-notice notice-success';
+        noticeEl.textContent = 'Data statistik publik berhasil dimuat langsung dari layanan /api/public_stats.';
+      }
+      if (emptyChartEl && emptyChartEl.classList) emptyChartEl.classList.add('hidden');
+      if (chartWrapperEl && chartWrapperEl.classList) chartWrapperEl.classList.remove('hidden');
+      if (typeof DashboardCharts !== 'undefined' && typeof DashboardCharts.renderPublicBankChart === 'function') {
+        DashboardCharts.renderPublicBankChart(stats.donations_by_bank || {});
+      }
+    } catch (err) {
+      resetPlaceholders();
+      if (noticeEl) {
+        noticeEl.className = 'transparency-notice notice-error';
+        noticeEl.textContent = `Data transparansi publik belum tersedia (${err.message || 'backend belum terhubung'}). Halaman ini tidak menampilkan data simulasi sebagai data nyata.`;
+      }
+    }
+  }
+
+  /**
+   * Public Order Status Lookup (reuses existing API.checkDonationStatus)
+   */
+  async function checkPublicDonationStatus() {
+    const inputEl = document.getElementById('checkOrderIdInput');
+    const resultEl = document.getElementById('checkStatusResultBox');
+    const orderId = inputEl ? String(inputEl.value || '').trim() : '';
+
+    if (!orderId) {
+      if (resultEl) {
+        resultEl.className = 'check-status-result empty-state';
+        resultEl.textContent = 'Silakan masukkan Order ID terlebih dahulu.';
+      }
+      return;
+    }
+
+    if (resultEl) {
+      resultEl.className = 'check-status-result';
+      resultEl.innerHTML = 'Memeriksa status transaksi...';
+    }
+
+    try {
+      const res = await API.checkDonationStatus(orderId);
+      if (!res || res.success === false) {
+        if (resultEl) {
+          resultEl.innerHTML = `<div class="alert-review"><div class="alert-review-title">Status Tidak Ditemukan</div><div class="alert-review-desc">${escapeHtml((res && res.message) || 'Order ID tidak ditemukan atau belum tercatat.')}</div></div>`;
+        }
+        return;
+      }
+
+      if (resultEl) {
+        resultEl.innerHTML = `
+          <div class="parsed-card" style="margin-top: 12px;">
+            <div class="parsed-grid">
+              <div class="parsed-item">
+                <label>Order ID</label>
+                <div class="parsed-val mono">${escapeHtml(res.order_id || orderId)}</div>
+              </div>
+              <div class="parsed-item">
+                <label>Status Pembayaran</label>
+                <div class="parsed-val-strong">${escapeHtml(res.payment_status || 'PENDING')}</div>
+              </div>
+              <div class="parsed-item">
+                <label>Status Donasi</label>
+                <div class="parsed-val">${escapeHtml(res.donation_status || 'PENDING')}</div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+    } catch (err) {
+      if (resultEl) {
+        resultEl.innerHTML = `<div class="alert-review"><div class="alert-review-title">Gagal Memeriksa Status</div><div class="alert-review-desc">${escapeHtml(err.message || 'Layanan status belum terjangkau.')}</div></div>`;
+      }
+    }
+  }
+
+  /**
+   * Manual Reconciliation Review Queue UI (TREASURER / ADMIN)
+   */
+  async function loadReconciliationQueue() {
+    const tbody = document.getElementById('reconQueueBody');
+    const filterEl = document.getElementById('reconQueueStatusFilter');
+    const statusFilter = filterEl ? filterEl.value : 'ALL';
+    if (!tbody) return;
+
+    const isLive = API.getConfig().mode === 'live';
+    if (isLive && typeof Auth !== 'undefined' && !Auth.hasPermission('RECONCILE_MUTATION')) {
+      showForbiddenView('RECONCILE_MUTATION', 'Antrean Rekonsiliasi Manual');
+      return;
+    }
+
+    tbody.innerHTML = '<tr><td colspan="7" class="empty-state">Memuat antrean rekonsiliasi manual...</td></tr>';
+
+    try {
+      const items = await API.fetchReconciliationQueue({ status: statusFilter, limit: 50 });
+      if (!items || items.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="7" class="empty-state">Tidak ada transaksi NEEDS_REVIEW atau AMBIGUOUS dalam antrean.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = items.map(item => {
+        const safeId = escapeHtml(item.transaction_id || '-');
+        const safeBank = escapeHtml(item.bank || '-');
+        const safeReviewStatus = escapeHtml(item.review_status || item.verification_status || 'NEEDS_REVIEW');
+        const safeReason = escapeHtml(item.reason_message || '-');
+        const badgeCls = safeReviewStatus === 'AMBIGUOUS' ? 'badge-rejected' : 'badge-review';
+
+        return `
+          <tr>
+            <td><div class="bank-pill bank-${getBankClass(item.bank)}">${safeBank}</div></td>
+            <td><span class="mono-code">${safeId}</span></td>
+            <td>${formatDateWIB(item.transaction_date)}</td>
+            <td class="text-right"><span class="tx-amount text-credit">+ ${formatIDR(item.amount)}</span></td>
+            <td><span class="badge ${badgeCls}">${safeReviewStatus}</span></td>
+            <td><div class="tx-desc">${safeReason}</div></td>
+            <td class="text-center">
+              <button type="button" class="btn-action-small" onclick="App.openManualReconDetail('${safeId}')">
+                🔍 Tinjau &amp; Putuskan
+              </button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="7" class="empty-state">Gagal memuat antrean: ${escapeHtml(err.message)}</td></tr>`;
+      showToast('Gagal memuat antrean rekonsiliasi: ' + err.message, 'error');
+    }
+  }
+
+  async function openManualReconDetail(transactionId) {
+    const panel = document.getElementById('manualReconDetailPanel');
+    const summaryEl = document.getElementById('manualReconTxSummary');
+    const candListEl = document.getElementById('manualReconCandidateList');
+    const reasonEl = document.getElementById('manualReconReason');
+    const proofEl = document.getElementById('manualReconProofRef');
+    const periodGroupEl = document.getElementById('manualReconPeriodExceptionGroup');
+    const allowPeriodEl = document.getElementById('manualReconAllowPeriodEx');
+    const periodReasonEl = document.getElementById('manualReconPeriodExReason');
+
+    if (!panel || !summaryEl || !candListEl) return;
+
+    const isLive = API.getConfig().mode === 'live';
+    if (isLive && typeof Auth !== 'undefined' && !Auth.hasPermission('RECONCILE_MUTATION')) {
+      showToast('Akses ditolak: Hanya Bendahara (TREASURER) atau Admin.', 'error');
+      return;
+    }
+
+    try {
+      const detail = await API.fetchReconciliationDetail(transactionId);
+      activeManualReconDetail = detail;
+      const tx = detail.transaction || {};
+      const candidates = Array.isArray(detail.candidates) ? detail.candidates : [];
+
+      summaryEl.innerHTML = `
+        <div class="parsed-grid">
+          <div class="parsed-item">
+            <label>ID Transaksi</label>
+            <div class="parsed-val mono">${escapeHtml(tx.transaction_id || '-')}</div>
+          </div>
+          <div class="parsed-item">
+            <label>Bank &amp; Alias Rekening</label>
+            <div class="parsed-val">${escapeHtml(tx.bank || '-')} • ${escapeHtml(tx.account_alias || '-')}</div>
+          </div>
+          <div class="parsed-item">
+            <label>Nominal</label>
+            <div class="parsed-val-strong">${formatIDR(tx.amount)}</div>
+          </div>
+          <div class="parsed-item">
+            <label>Tanggal Transaksi</label>
+            <div class="parsed-val">${formatDateWIB(tx.transaction_date)}</div>
+          </div>
+          <div class="parsed-item">
+            <label>Status Review</label>
+            <div class="parsed-val">${escapeHtml(tx.review_status || tx.verification_status || '-')}</div>
+          </div>
+          <div class="parsed-item">
+            <label>Alasan Review</label>
+            <div class="parsed-val">${escapeHtml(tx.reason_message || '-')}</div>
+          </div>
+        </div>
+      `;
+
+      const needsPeriodException = candidates.some(c => c.requires_period_exception);
+      if (periodGroupEl) {
+        periodGroupEl.style.display = needsPeriodException ? 'block' : 'none';
+      }
+      if (allowPeriodEl) allowPeriodEl.checked = false;
+      if (periodReasonEl) periodReasonEl.value = '';
+      if (reasonEl) reasonEl.value = '';
+      if (proofEl) proofEl.value = '';
+
+      if (candidates.length === 0) {
+        candListEl.innerHTML = '<div class="empty-state" style="padding: 12px;">Tidak ditemukan kandidat payment MANUAL_BANK_TRANSFER yang cocok. Anda masih dapat menolak transaksi (REJECT) dengan alasan tercatat.</div>';
+      } else {
+        candListEl.innerHTML = candidates.map((c, idx) => {
+          const safePayId = escapeHtml(c.payment_id || '');
+          const safePayNum = escapeHtml(c.payment_number || safePayId);
+          const safeChannel = escapeHtml(c.channel_code || '-');
+          const safeProg = escapeHtml(c.program_id || '-');
+          const safeEligMsg = escapeHtml(c.eligibility_message || '');
+          const checkedAttr = (candidates.length === 1 && c.eligible_for_manual_match) ? 'checked' : (idx === 0 ? 'checked' : '');
+          const disabledAttr = c.eligible_for_manual_match ? '' : 'disabled';
+
+          return `
+            <label style="display:block; border:1px solid #E2E8F0; border-radius:8px; padding:10px 12px; margin-bottom:8px; background:${c.eligible_for_manual_match ? '#F8FAFC' : '#FEF2F2'}; cursor:pointer;">
+              <input type="radio" name="manualReconCandidate" value="${safePayId}" ${checkedAttr} ${disabledAttr} style="margin-right:8px;">
+              <strong>${safePayNum}</strong> (${safePayId}) — ${safeChannel} • ${formatIDR(c.amount)} • Kode Unik: ${escapeHtml(String(c.unique_code || '-'))} • Program: ${safeProg}
+              <div style="font-size:12px; color:#475569; margin-top:4px;">
+                Status Payment: ${escapeHtml(c.status || '-')} | Status Donasi: ${escapeHtml(c.donation_status || '-')} | ${safeEligMsg}
+              </div>
+            </label>
+          `;
+        }).join('');
+      }
+
+      panel.classList.remove('hidden');
+    } catch (err) {
+      showToast('Gagal memuat detail transaksi: ' + err.message, 'error');
+    }
+  }
+
+  function closeManualReconDetail() {
+    const panel = document.getElementById('manualReconDetailPanel');
+    if (panel) panel.classList.add('hidden');
+    activeManualReconDetail = null;
+  }
+
+  async function submitManualReconciliation(decision) {
+    const cleanDecision = String(decision || '').trim().toUpperCase();
+    if (cleanDecision !== 'MATCH' && cleanDecision !== 'REJECT') return;
+
+    const txId = activeManualReconDetail && activeManualReconDetail.transaction
+      ? activeManualReconDetail.transaction.transaction_id
+      : '';
+    if (!txId) {
+      showToast('Pilih transaksi dari antrean terlebih dahulu.', 'warning');
+      return;
+    }
+
+    const reasonEl = document.getElementById('manualReconReason');
+    const proofEl = document.getElementById('manualReconProofRef');
+    const allowPeriodEl = document.getElementById('manualReconAllowPeriodEx');
+    const periodReasonEl = document.getElementById('manualReconPeriodExReason');
+
+    const reason = reasonEl ? String(reasonEl.value || '').trim() : '';
+    if (!reason) {
+      showToast('Alasan keputusan wajib diisi sebelum mengirim konfirmasi.', 'error');
+      return;
+    }
+
+    let selectedPaymentId = '';
+    if (cleanDecision === 'MATCH') {
+      const checkedRadio = typeof document !== 'undefined'
+        ? document.querySelector('input[name="manualReconCandidate"]:checked')
+        : null;
+      selectedPaymentId = checkedRadio ? String(checkedRadio.value || '').trim() : '';
+      if (!selectedPaymentId) {
+        showToast('Pilih satu kandidat payment yang valid untuk keputusan MATCH.', 'error');
+        return;
+      }
+    }
+
+    const confirmText = cleanDecision === 'MATCH'
+      ? `Konfirmasi MATCH transaksi ${txId} dengan payment ${selectedPaymentId}? Keputusan ini akan mencatat AuditLogs dan memperbarui status donasi menjadi PAID.`
+      : `Konfirmasi REJECT transaksi ${txId}? Keputusan ini akan mencatat AuditLogs dan menandai transaksi REJECTED.`;
+
+    if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      if (!window.confirm(confirmText)) {
+        return;
+      }
+    }
+
+    try {
+      const res = await API.resolveManualReconciliation({
+        transaction_id: txId,
+        decision: cleanDecision,
+        payment_id: selectedPaymentId,
+        reason,
+        proof_reference: proofEl ? String(proofEl.value || '').trim() : '',
+        allow_period_exception: Boolean(allowPeriodEl && allowPeriodEl.checked),
+        period_exception_reason: periodReasonEl ? String(periodReasonEl.value || '').trim() : ''
+      });
+
+      if (res && res.success) {
+        showToast(`Keputusan manual ${cleanDecision} untuk ${txId} berhasil disimpan.`, 'success');
+        closeManualReconDetail();
+        await loadReconciliationQueue();
+        await refreshDashboard();
+      } else {
+        showToast((res && res.message) || 'Resolusi manual gagal.', 'error');
+      }
+    } catch (err) {
+      showToast('Resolusi manual gagal: ' + err.message, 'error');
+    }
+  }
+
   return {
     init,
     refreshDashboard,
+    loadProgramsCatalog,
+    openProgramDetail,
+    loadProgramDetail,
+    selectProgramAndDonate,
+    donateToSelectedProgram,
+    loadPublicTransparency,
+    checkPublicDonationStatus,
     openReconcileModal,
     closeReconcileModal,
     saveReconciliation,
+    loadReconciliationQueue,
+    openManualReconDetail,
+    closeManualReconDetail,
+    submitManualReconciliation,
     switchTab,
     handleLogout,
     navigateToAllowedTab,

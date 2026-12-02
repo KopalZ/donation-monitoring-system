@@ -957,6 +957,370 @@ async function runAllTests() {
   }
 
   // ============================================================================
+  // SUITE 19: SPRINT 3.1 - PUBLIC FOUNDATION & PLATFORM GENERALIZATION
+  // ============================================================================
+  console.log('\n--- Skenario 19: Sprint 3.1 Public Foundation, Dual-Persona, & Generalization ---');
+  {
+    const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'index.html'), 'utf8');
+    const styleCss = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'css', 'style.css'), 'utf8');
+    const apiJs = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'js', 'api.js'), 'utf8');
+    const donationJs = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'js', 'donation.js'), 'utf8');
+    const mockDataJs = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'js', 'mockData.js'), 'utf8');
+    const simulatorJs = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'js', 'simulator.js'), 'utf8');
+
+    // 19.1 Generalisasi identitas (zero IKA UPI in UI) + preserve localStorage keys
+    const combinedUi = [indexHtml, apiJs, donationJs, mockDataJs, simulatorJs].join('\n');
+    test('UI does not contain IKA UPI or Universitas Pendidikan Indonesia branding',
+      !/ika\s*upi|universitas\s+pendidikan\s+indonesia|beasiswa\s+upi|alumni\s+ilkom|mahasiswa\s+upi/i.test(combinedUi));
+    test('localStorage keys preserved for backward compatibility',
+      apiJs.includes("'upi_donation_config'") &&
+      apiJs.includes("'upi_donation_local_txs'") &&
+      donationJs.includes("'upi_donation_sim_history'"));
+
+    // 19.2 Landing page structure & responsiveness
+    test('Landing page section-home exists and is visible by default (no hidden class)',
+      /<section id="section-home" class="view-section">/.test(indexHtml));
+    test('Login gate section-login starts hidden so visitors are not forced to login',
+      /<section id="section-login" class="view-section login-gate hidden">/.test(indexHtml));
+    test('Public nav contains Beranda, Program Bantuan, Transparansi, Donasi, Cek Status',
+      indexHtml.includes('data-tab="home"') &&
+      indexHtml.includes('data-tab="programs"') &&
+      indexHtml.includes('data-tab="transparency"') &&
+      indexHtml.includes('data-tab="donation"') &&
+      indexHtml.includes('data-tab="check-status"'));
+    test('CSS has responsive breakpoints for public landing grid & steps',
+      styleCss.includes('.public-grid-3') &&
+      styleCss.includes('.public-steps-grid') &&
+      styleCss.includes('@media (max-width: 768px)'));
+
+    // 19.3 Dual-persona navigation, transparency honesty, and logout preserving public access
+    function createSprint31Env(publicStatsHandler) {
+      const env = createFrontendEnv({
+        customFetch: async (url, opts) => {
+          if (url.includes('/api/auth/me')) {
+            return { ok: false, status: 401, json: async () => ({ success: false, error: 'NO_SESSION' }) };
+          }
+          if (url.includes('/api/auth/logout')) {
+            return { ok: true, status: 200, json: async () => ({ success: true }) };
+          }
+          if (url.includes('/api/public_stats') && publicStatsHandler) {
+            return await publicStatsHandler(url, opts);
+          }
+          return { ok: true, status: 200, json: async () => ({ success: true }) };
+        }
+      });
+
+      const extraIds = [
+        'section-home', 'section-programs', 'section-transparency', 'section-check-status', 'section-login',
+        'publicDonorBanner', 'publicTransparencyNotice', 'publicStatsMeta',
+        'pubTotalAccumulated', 'pubDonationsToday', 'pubIncomingCount', 'pubVerifiedRatio',
+        'publicChartEmptyState', 'publicChartWrapper'
+      ];
+      extraIds.forEach(id => {
+        const el = createMockElement(id);
+        if (id !== 'section-home') el.classList.add('hidden');
+        env.elements[id] = el;
+      });
+      env.sandbox.document.querySelectorAll = (sel) => {
+        if (sel === '.nav-item') return [env.navOverview, env.navTransactions, env.navDonation];
+        if (sel === '.view-section') {
+          return [
+            env.elements['section-home'],
+            env.elements['section-programs'],
+            env.elements['section-transparency'],
+            env.elements['section-donation'],
+            env.elements['section-check-status'],
+            env.elements['section-login'],
+            env.elements['section-overview'],
+            env.elements['section-transactions'],
+            env.elements['section-forbidden']
+          ];
+        }
+        return [];
+      };
+      return env;
+    }
+
+    // Public navigation without login
+    const pubEnv = createSprint31Env(async () => ({
+      ok: false,
+      status: 503,
+      json: async () => ({ success: false, error: 'CONFIG_MISSING', message: 'Backend belum dikonfigurasi' })
+    }));
+    await pubEnv.App.init();
+
+    test('Unauthenticated initial tab is public landing page (home)', pubEnv.App.getActiveTab() === 'home');
+    test('section-home is visible for unauthenticated visitor', !pubEnv.elements['section-home'].classList.contains('hidden'));
+    test('section-login is NOT forced open for unauthenticated visitor', pubEnv.elements['section-login'].classList.contains('hidden'));
+
+    pubEnv.App.switchTab('programs');
+    test('Unauthenticated visitor can open programs tab',
+      pubEnv.App.getActiveTab() === 'programs' && !pubEnv.elements['section-programs'].classList.contains('hidden'));
+
+    pubEnv.App.switchTab('donation');
+    test('Unauthenticated visitor can open donation tab',
+      pubEnv.App.getActiveTab() === 'donation' && !pubEnv.elements['section-donation'].classList.contains('hidden'));
+
+    pubEnv.App.switchTab('check-status');
+    test('Unauthenticated visitor can open check-status tab',
+      pubEnv.App.getActiveTab() === 'check-status' && !pubEnv.elements['section-check-status'].classList.contains('hidden'));
+
+    // Transparency when backend fails -> honest empty/error state, zero mock numbers
+    await pubEnv.App.switchTab('transparency');
+    await new Promise(r => setImmediate(r));
+    test('Transparency calls /api/public_stats without credentials include requirement',
+      pubEnv.fetchCalls.some(c => c.url.includes('/api/public_stats')));
+    test('Transparency on backend error resets totals to placeholder dash (no fake mock numbers)',
+      pubEnv.elements.pubTotalAccumulated.textContent === '—' &&
+      pubEnv.elements.pubDonationsToday.textContent === '—' &&
+      pubEnv.elements.pubIncomingCount.textContent === '—');
+    test('Transparency shows empty chart state when backend unavailable',
+      !pubEnv.elements.publicChartEmptyState.classList.contains('hidden') &&
+      pubEnv.elements.publicChartWrapper.classList.contains('hidden'));
+
+    // Transparency when backend succeeds -> renders real aggregate data
+    const livePubEnv = createSprint31Env(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        success: true,
+        data: {
+          organization: 'Platform Donasi Bantuan Pendidikan',
+          environment: 'TEST',
+          updated_at: '2026-11-25T14:00:00Z',
+          total_accumulated_donations: 2750000,
+          donations_today: 500000,
+          total_incoming_transactions: 4,
+          verified_ratio: '3 / 4',
+          donations_by_bank: { BRI: 1000000, JAGO: 1750000 }
+        }
+      })
+    }));
+    await livePubEnv.App.loadPublicTransparency();
+    test('Transparency renders real accumulated total from /api/public_stats',
+      livePubEnv.elements.pubTotalAccumulated.textContent === 'Rp 2.750.000');
+    test('Transparency renders real verified ratio from /api/public_stats',
+      livePubEnv.elements.pubVerifiedRatio.textContent === '3 / 4');
+    test('Transparency reveals chart wrapper when real stats succeed',
+      !livePubEnv.elements.publicChartWrapper.classList.contains('hidden'));
+
+    // Manager route still requires login when unauthenticated
+    pubEnv.App.switchTab('overview');
+    test('Unauthenticated click on manager tab opens login gate',
+      !pubEnv.elements['section-login'].classList.contains('hidden'));
+
+    // Logout from manager returns to public home and preserves public access
+    pubEnv.setCurrentUserForTesting({ email: 'admin@org.id', name: 'Admin', roles: ['ADMIN'] });
+    pubEnv.App.switchTab('overview');
+    await pubEnv.App.handleLogout();
+    test('Logout switches cleanly to public landing tab (home)', pubEnv.App.getActiveTab() === 'home');
+    test('After logout, public landing page is visible without forcing login gate',
+      !pubEnv.elements['section-home'].classList.contains('hidden') &&
+      pubEnv.elements['section-login'].classList.contains('hidden'));
+    pubEnv.App.switchTab('programs');
+    test('After logout, public navigation to programs still works',
+      pubEnv.App.getActiveTab() === 'programs' && !pubEnv.elements['section-programs'].classList.contains('hidden'));
+  }
+
+  // ============================================================================
+  // SUITE 20: SPRINT 3.2 - DYNAMIC PROGRAM CATALOG, DETAIL PAGE & HANDOFF
+  // ============================================================================
+  console.log('\n--- Skenario 20: Sprint 3.2 Program Catalog, Detail Page, & Form Handoff ---');
+  {
+    function createSprint32Env(mode) {
+      const env = createFrontendEnv({
+        customFetch: async (url) => {
+          const u = String(url);
+          if (u.includes('/api/auth/me')) {
+            return { ok: false, status: 401, json: async () => ({ success: false, error: 'NO_SESSION' }) };
+          }
+          if (mode === 'error') {
+            return { ok: false, status: 503, json: async () => ({ success: false, message: 'Backend offline' }) };
+          }
+          if (mode === 'empty') {
+            return { ok: true, status: 200, json: async () => ({ success: true, count: 0, data: [] }) };
+          }
+          if (u.includes('/api/programs')) {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                success: true,
+                count: 1,
+                data: [
+                  {
+                    id: 'PRG-002',
+                    code: 'SCH-02',
+                    title: 'Beasiswa UKT Pendidikan',
+                    slug: 'beasiswa-ukt-pendidikan',
+                    description: 'Bantuan biaya kuliah semester aktif.',
+                    category: 'UKT',
+                    target_amount: 20000000,
+                    collected_amount: 5000000,
+                    progress_percentage: 25,
+                    start_date: '2026-01-01T00:00:00Z',
+                    end_date: '2026-12-31T00:00:00Z',
+                    is_active: true
+                  }
+                ]
+              })
+            };
+          }
+          if (u.includes('/api/program_detail') && u.includes('id=PRG-002')) {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                success: true,
+                data: {
+                  id: 'PRG-002',
+                  code: 'SCH-02',
+                  title: 'Beasiswa UKT Pendidikan',
+                  slug: 'beasiswa-ukt-pendidikan',
+                  description: 'Bantuan biaya kuliah semester aktif untuk pelajar membutuhkan.',
+                  category: 'UKT',
+                  target_amount: 20000000,
+                  collected_amount: 5000000,
+                  progress_percentage: 25,
+                  start_date: '2026-01-01T00:00:00Z',
+                  end_date: '2026-12-31T00:00:00Z',
+                  is_active: true,
+                  recent_donors: [
+                    {
+                      display_name: 'Anonim',
+                      amount: 500000,
+                      is_alumni: false,
+                      time_ago: '10 menit yang lalu',
+                      message_doa: 'Semoga lancar studinya'
+                    }
+                  ]
+                }
+              })
+            };
+          }
+          return { ok: false, status: 404, json: async () => ({ success: false, message: 'Not found' }) };
+        }
+      });
+
+      const donationCode = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'js', 'donation.js'), 'utf8');
+      const donationModule = { exports: {} };
+      env.sandbox.module = donationModule;
+      vm.runInContext(donationCode, env.sandbox, { filename: 'donation.js' });
+
+      const sprint32Ids = [
+        'section-home', 'section-programs', 'section-program-detail', 'section-transparency',
+        'section-check-status', 'section-login', 'publicDonorBanner',
+        'programsStatusBanner', 'programsEmptyState', 'programsCatalogGrid',
+        'programDetailStatusBanner', 'programDetailContent',
+        'detailProgramTitle', 'detailProgramDescription', 'detailProgramCategory',
+        'detailProgramStatus', 'detailProgramCode', 'detailCollectedAmount',
+        'detailTargetAmount', 'detailProgressPercent', 'detailProgressBarFill',
+        'detailProgramPeriod', 'detailRecentDonorsList',
+        'donationProgramId', 'programSelect', 'selectedProgramBanner', 'selectedProgramLabel'
+      ];
+      sprint32Ids.forEach(id => {
+        const el = createMockElement(id, id === 'programSelect' ? 'select' : 'div');
+        if (id === 'programSelect') el.options = [];
+        if (id.startsWith('section-') && id !== 'section-home') el.classList.add('hidden');
+        env.elements[id] = el;
+      });
+      env.sandbox.document.querySelectorAll = (sel) => {
+        if (sel === '.nav-item') return [env.navOverview, env.navTransactions, env.navDonation];
+        if (sel === '.view-section') {
+          return [
+            env.elements['section-home'],
+            env.elements['section-programs'],
+            env.elements['section-program-detail'],
+            env.elements['section-transparency'],
+            env.elements['section-donation'],
+            env.elements['section-check-status'],
+            env.elements['section-login'],
+            env.elements['section-overview'],
+            env.elements['section-transactions'],
+            env.elements['section-forbidden']
+          ];
+        }
+        return [];
+      };
+      return { env, Donation: env.sandbox.window.Donation || env.sandbox.Donation };
+    }
+
+    // 20.1 Catalog error state (no mock fallback)
+    const errSetup = createSprint32Env('error');
+    await errSetup.env.App.loadProgramsCatalog();
+    test('Catalog error state displays honest error banner and empty grid',
+      errSetup.env.elements.programsStatusBanner.className.includes('notice-error') &&
+      errSetup.env.elements.programsCatalogGrid.innerHTML === '');
+
+    // 20.2 Catalog empty state
+    const emptySetup = createSprint32Env('empty');
+    await emptySetup.env.App.loadProgramsCatalog();
+    test('Catalog empty state reveals programsEmptyState when data=[]',
+      !emptySetup.env.elements.programsEmptyState.classList.contains('hidden') &&
+      emptySetup.env.elements.programsCatalogGrid.innerHTML === '');
+
+    // 20.3 Catalog load -> Program detail -> Donate handoff
+    const okSetup = createSprint32Env('ok');
+    await okSetup.env.App.switchTab('programs');
+    await new Promise(r => setImmediate(r));
+    test('Catalog renders dynamic program PRG-002 from /api/programs',
+      okSetup.env.elements.programsCatalogGrid.innerHTML.includes('PRG-002') &&
+      okSetup.env.elements.programsCatalogGrid.innerHTML.includes('Beasiswa UKT Pendidikan'));
+
+    await okSetup.env.App.openProgramDetail('PRG-002');
+    test('Detail page fetches /api/program_detail?id=PRG-002 and activates section-program-detail',
+      okSetup.env.App.getActiveTab() === 'program-detail' &&
+      !okSetup.env.elements['section-program-detail'].classList.contains('hidden'));
+    test('Detail page renders title, target, collected, progress bar, and safe recent_donors',
+      okSetup.env.elements.detailProgramTitle.textContent === 'Beasiswa UKT Pendidikan' &&
+      okSetup.env.elements.detailCollectedAmount.textContent === 'Rp 5.000.000' &&
+      okSetup.env.elements.detailTargetAmount.textContent === 'Rp 20.000.000' &&
+      okSetup.env.elements.detailProgressPercent.textContent === '25.0%' &&
+      okSetup.env.elements.detailProgressBarFill.style.width === '25%' &&
+      okSetup.env.elements.detailRecentDonorsList.innerHTML.includes('Anonim') &&
+      !okSetup.env.elements.detailRecentDonorsList.innerHTML.includes('@'));
+
+    okSetup.env.App.donateToSelectedProgram();
+    test('Donasi ke Program Ini switches to donation form and passes PRG-002',
+      okSetup.env.App.getActiveTab() === 'donation' &&
+      !okSetup.env.elements['section-donation'].classList.contains('hidden') &&
+      okSetup.Donation.getSelectedProgramId() === 'PRG-002' &&
+      okSetup.env.elements.donationProgramId.value === 'PRG-002');
+  }
+
+  // ============================================================================
+  // SUITE 21: SPRINT 3.3.1 - SIMULATOR WEBHOOK LIVE CONFIG & ISOLATION
+  // ============================================================================
+  console.log('\n--- Skenario 21: Sprint 3.3.1 Simulator Pengelola LIVE /webhook/bank ---');
+  {
+    const simEnv = createFrontendEnv({
+      customFetch: async () => ({
+        ok: true,
+        status: 201,
+        json: async () => ({ success: true, message: 'Recorded' })
+      })
+    });
+    simEnv.API.saveConfig({
+      mode: 'live',
+      apiUrl: 'https://example-donasi.netlify.app',
+      secretKey: 'sim-webhook-secret-123'
+    });
+
+    const simRes = await simEnv.API.submitWebhookTransaction({
+      bank: 'BCA',
+      transaction_id: 'SIM-LIVE-001',
+      transaction_type: 'CREDIT',
+      amount: 100000,
+      description: 'Uji simulator pengelola'
+    });
+    const whCall = simEnv.fetchCalls.find(c => c.url.includes('/webhook/bank'));
+    test('Simulator submitWebhookTransaction LIVE succeeds without ReferenceError',
+      simRes.status === 201 && simRes.data.success === true);
+    test('Simulator submitWebhookTransaction sends X-Webhook-Secret header to /webhook/bank',
+      Boolean(whCall) && whCall.options.headers['X-Webhook-Secret'] === 'sim-webhook-secret-123');
+  }
+
+  // ============================================================================
   // SUITE SUMMARY
   // ============================================================================
   console.log('\n================================================================');

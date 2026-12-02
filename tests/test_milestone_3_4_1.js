@@ -603,11 +603,158 @@ function createConfigSandbox(initialProperties = {}) {
     });
     assert.strictEqual(pingRes.statusCode, 200);
 
-    const statsRes = await stagingProxy({
+    let capturedPublicStatsMethod = null;
+    let capturedPublicStatsBody = 'UNSET';
+    const methodCaptureProxy = createProxyHandler({
+      fetchFn: async (url, opts) => {
+        if (String(url).includes('action=public_stats')) {
+          capturedPublicStatsMethod = opts && opts.method;
+          capturedPublicStatsBody = opts && opts.body;
+          return {
+            status: 200,
+            text: async () => JSON.stringify({ success: true, data: { total_accumulated_donations: 1000 } })
+          };
+        }
+        return mockFetch(url, opts);
+      },
+      appsScriptUrl: testAppsScriptUrl,
+      clientSecret: testClientSecret,
+      upstreamSecret: testUpstreamSecret,
+      sessionSecret: testSessionSecret,
+      appsScriptClient: mockAppsScriptClient,
+      nodeEnv: 'staging'
+    });
+
+    const statsRes = await methodCaptureProxy({
       httpMethod: 'GET',
       path: '/api/public_stats'
     });
     assert.strictEqual(statsRes.statusCode, 200);
+    assert.strictEqual(capturedPublicStatsMethod, 'GET', 'GET /api/public_stats must forward upstream as GET to hit doGet');
+    assert.strictEqual(capturedPublicStatsBody, undefined, 'GET /api/public_stats upstream request must not attach POST body');
+  });
+
+  await testAsync('Public catalog /api/programs & /api/program_detail validate, proxy GET, and strip PII', async () => {
+    let upstreamUrls = [];
+    const catalogProxy = createProxyHandler({
+      fetchFn: async (url, opts) => {
+        upstreamUrls.push({ url: String(url), method: opts && opts.method });
+        const u = String(url);
+        if (u.includes('action=programs')) {
+          return {
+            status: 200,
+            text: async () => JSON.stringify({
+              success: true,
+              data: [
+                {
+                  id: 'PRG-001',
+                  code: 'SCH-01',
+                  title: 'Beasiswa Semester',
+                  slug: 'beasiswa-semester',
+                  description: 'Dukungan biaya kuliah',
+                  category: 'BEASISWA',
+                  target_amount: 10000000,
+                  collected_amount: 2500000,
+                  progress_percentage: 25,
+                  start_date: '2026-01-01',
+                  end_date: '2026-12-31',
+                  is_active: true,
+                  internal_secret_note: 'RAHASIA_INTERNAL'
+                },
+                {
+                  id: 'PRG-OFF',
+                  title: 'Program Nonaktif',
+                  is_active: false
+                }
+              ]
+            })
+          };
+        }
+        if (u.includes('action=program_detail') && u.includes('id=PRG-001')) {
+          return {
+            status: 200,
+            text: async () => JSON.stringify({
+              success: true,
+              data: {
+                id: 'PRG-001',
+                code: 'SCH-01',
+                title: 'Beasiswa Semester',
+                slug: 'beasiswa-semester',
+                description: 'Dukungan biaya kuliah',
+                category: 'BEASISWA',
+                target_amount: 10000000,
+                collected_amount: 2500000,
+                progress_percentage: 25,
+                is_active: true,
+                recent_donors: [
+                  {
+                    display_name: 'Donatur A',
+                    amount: 500000,
+                    is_alumni: true,
+                    time_ago: '1 jam yang lalu',
+                    message_doa: 'Semoga bermanfaat',
+                    donor_email: 'rahasia@gmail.com',
+                    donor_phone: '08123456789',
+                    account_alias: 'BCA-123***456'
+                  }
+                ]
+              }
+            })
+          };
+        }
+        return {
+          status: 200,
+          text: async () => JSON.stringify({ success: false, statusCode: 404, error: 'NOT_FOUND', message: 'Not found' })
+        };
+      },
+      appsScriptUrl: testAppsScriptUrl,
+      upstreamSecret: '',
+      nodeEnv: 'production'
+    });
+
+    const progRes = await catalogProxy({ httpMethod: 'GET', path: '/api/programs' });
+    assert.strictEqual(progRes.statusCode, 200);
+    const progJson = JSON.parse(progRes.body);
+    assert.strictEqual(progJson.data.length, 1, 'Inactive programs excluded');
+    assert.strictEqual(progJson.data[0].internal_secret_note, undefined, 'Internal fields stripped by proxy');
+    assert.strictEqual(upstreamUrls[0].method, 'GET');
+
+    const postProgRes = await catalogProxy({ httpMethod: 'POST', path: '/api/programs' });
+    assert.strictEqual(postProgRes.statusCode, 405);
+
+    const badDetailRes = await catalogProxy({
+      httpMethod: 'GET',
+      path: '/api/program_detail',
+      queryStringParameters: { id: '../bad<script>' }
+    });
+    assert.strictEqual(badDetailRes.statusCode, 400);
+
+    const missingDetailRes = await catalogProxy({
+      httpMethod: 'GET',
+      path: '/api/program_detail',
+      queryStringParameters: {}
+    });
+    assert.strictEqual(missingDetailRes.statusCode, 400);
+
+    const okDetailRes = await catalogProxy({
+      httpMethod: 'GET',
+      path: '/api/program_detail',
+      queryStringParameters: { id: 'PRG-001' }
+    });
+    assert.strictEqual(okDetailRes.statusCode, 200);
+    const detailJson = JSON.parse(okDetailRes.body);
+    const donor = detailJson.data.recent_donors[0];
+    assert.strictEqual(donor.display_name, 'Donatur A');
+    assert.strictEqual(donor.donor_email, undefined, 'PII email stripped');
+    assert.strictEqual(donor.donor_phone, undefined, 'PII phone stripped');
+    assert.strictEqual(donor.account_alias, undefined, 'Bank account alias stripped');
+
+    const notFoundRes = await catalogProxy({
+      httpMethod: 'GET',
+      path: '/api/program_detail',
+      queryStringParameters: { id: 'PRG-999' }
+    });
+    assert.strictEqual(notFoundRes.statusCode, 404);
   });
 
   console.log('\n======================================================');

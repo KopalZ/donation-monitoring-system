@@ -641,12 +641,25 @@ section('D. Handler: configuration and method guards');
 
     vmSandbox.SpreadsheetService = {
       findRecordByIndex: function (sheetName, colIndex, value, env) {
-        // colIndex=2 → payment_number for PAYMENTS sheet
+        // Strict 1-based column check:
+        // PAYMENT_COLUMNS: 1=id, 2=donation_id, 3=payment_number
         if (sheetName === 'Payments') {
-          return Object.values(paymentStore).find(r => r.payment_number === value) || null;
+          if (colIndex === 3) {
+            return Object.values(paymentStore).find(r => r.payment_number === value) || null;
+          }
+          if (colIndex === 2) {
+            return Object.values(paymentStore).find(r => r.donation_id === value) || null;
+          }
+          return null;
         }
         if (sheetName === 'Donations') {
-          return Object.values(donationStore).find(r => r.id === value) || null;
+          if (colIndex === 1) {
+            return Object.values(donationStore).find(r => r.id === value) || null;
+          }
+          if (colIndex === 3) {
+            return Object.values(donationStore).find(r => r.idempotency_key === value) || null;
+          }
+          return null;
         }
         return null;
       },
@@ -912,6 +925,24 @@ section('D. Handler: configuration and method guards');
       );
       assert(f11.success === true && f11.skipped === true,
         'F11: REFUNDED payment cannot be overwritten by settlement → skipped');
+    }
+
+    // ── F12: checkPaymentStatus lookup for INV/... via 1-based column 3 ───────
+    {
+      seedOrder({
+        paymentNumber: 'INV/20261125/F1201',
+        donationId: 'DON-F12', paymentId: 'PAY-F12',
+        amount: 100345,
+        paymentStatus: 'INITIATED',
+        donationStatus: 'PENDING'
+      });
+      const f12 = vmSandbox.MidtransService.checkPaymentStatus('INV/20261125/F1201', 'TEST');
+      assert(f12.success === true &&
+        f12.payment_id === 'PAY-F12' &&
+        f12.donation_id === 'DON-F12' &&
+        f12.payment_status === 'INITIATED' &&
+        f12.donation_status === 'PENDING',
+        'F12: checkPaymentStatus resolves INV/... strictly via 1-based colIndex=3 (payment_number)');
     }
 
     // ─────────────────────────────────────────────────────────────────────────

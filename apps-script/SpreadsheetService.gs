@@ -22,9 +22,12 @@ var SpreadsheetService = (function() {
     'verification_status',
     'processing_status',
     'source_message_id',
-    // Milestone 3.5.4: appended last so existing column indexes (messageExists
+    // Milestone 3.5.4: appended at index 12 so existing column indexes (messageExists
     // reads column 12) stay stable.
-    'transaction_category'
+    'transaction_category',
+    // Sprint 3.3.3.1: appended at index 13 (14th column) to link a bank mutation 1-to-1
+    // with Payments.id without shifting any existing 13 columns.
+    'matched_payment_id'
   ];
 
   var BANK_CONFIG_COLUMNS = [
@@ -462,25 +465,205 @@ var SpreadsheetService = (function() {
   /**
    * Check if a source_message_id has already been recorded in Processing Logs.
    * Used to prevent re-processing non-transaction/failed/unknown emails without
-   * mutating Gmail message state.
+   * mutating Gmail message state. Retryable errors (ERROR_RETRYABLE) return false
+   * so they can be re-attempted on subsequent execution.
    */
   function processingLogExists(sourceMessageId, env) {
     if (!sourceMessageId) return false;
     var sheet = getTargetSpreadsheet(env).getSheetByName(CONFIG.SHEETS.PROCESSING_LOGS);
     if (!sheet || sheet.getLastRow() <= 1) return false;
 
-    var msgRange = sheet.getRange(2, 4, sheet.getLastRow() - 1, 1).getValues();
-    for (var i = 0; i < msgRange.length; i++) {
-      if (String(msgRange[i][0]).trim() === String(sourceMessageId).trim()) {
-        return true;
+    var lastRow = sheet.getLastRow();
+    // Read columns 4 (source_message_id) through 8 (decision_action)
+    var data = sheet.getRange(2, 4, lastRow - 1, 5).getValues();
+    for (var i = 0; i < data.length; i++) {
+      var rowMsgId = String(data[i][0] || '').trim();
+      var action = String(data[i][4] || '').trim();
+      if (rowMsgId === String(sourceMessageId).trim()) {
+        if (action !== 'ERROR_RETRYABLE' && action !== (CONFIG.LOG_ACTION && CONFIG.LOG_ACTION.ERROR_RETRYABLE)) {
+          return true;
+        }
       }
     }
     return false;
   }
 
   /**
+   * Fast in-memory deduplication Set covering all persistent terminal messages
+   * across Transactions (RECORDED) and Processing Logs (RECORDED, IGNORED, REJECTED, FLAGGED_REVIEW).
+   * Resolves the latest status chronologically without any arbitrary 7-14 day cutoff.
+   * If the latest status is ERROR_RETRYABLE or STORAGE_FAILURE, it is excluded so it can be retried.
+   */
+  function getProcessedMessageIdSet(env) {
+    var idSet = new Set();
+    try {
+      var ss = getTargetSpreadsheet(env);
+      if (!ss) return idSet;
+
+      // 1. Transactions: Every committed transaction source_message_id is terminal
+      var txSheet = ss.getSheetByName(CONFIG.SHEETS.TRANSACTIONS);
+      if (txSheet && txSheet.getLastRow() > 1) {
+        var txVals = txSheet.getRange(2, 12, txSheet.getLastRow() - 1, 1).getValues();
+        for (var i = 0; i < txVals.length; i++) {
+          var id = String(txVals[i][0] || '').trim();
+          if (id) idSet.add(id);
+        }
+      }
+
+      // 2. Processing Logs: Build status map from chronological append-only rows across the whole sheet
+      var logSheet = ss.getSheetByName(CONFIG.SHEETS.PROCESSING_LOGS);
+      if (logSheet && logSheet.getLastRow() > 1) {
+        var logVals = logSheet.getRange(2, 4, logSheet.getLastRow() - 1, 5).getValues();
+        var latestActionMap = new Map();
+        for (var j = 0; j < logVals.length; j++) {
+          var logId = String(logVals[j][0] || '').trim();
+          var action = String(logVals[j][4] || '').trim();
+          if (logId && logId !== '-') {
+            latestActionMap.set(logId, action);
+          }
+        }
+        latestActionMap.forEach(function(latestAction, mId) {
+          if (latestAction !== 'ERROR_RETRYABLE' &&
+              latestAction !== (CONFIG.LOG_ACTION && CONFIG.LOG_ACTION.ERROR_RETRYABLE) &&
+              latestAction !== 'STORAGE_FAILURE' &&
+              latestAction !== (CONFIG.LOG_ACTION && CONFIG.LOG_ACTION.STORAGE_FAILURE)) {
+            idSet.add(mId);
+          }
+        });
+      }
+    } catch (e) {
+      Logger.log('Warning getProcessedMessageIdSet: ' + e.message);
+    }
+    return idSet;
+  }
+
+  /**
+   * Helper: Retrieve the latest status and attempt count for a message from Processing Logs & Transactions
+   */
+  function getMessageLatestStatus(messageId, env) {
+    var result = {
+      exists: false,
+      latestAction: null,
+      attemptCount: 0,
+      isRecordedInTx: false
+    };
+    try {
+      if (!messageId) return result;
+      var ss = getTargetSpreadsheet(env);
+      if (!ss) return result;
+
+      // Check Transactions first
+      if (messageExists(messageId, env)) {
+        result.exists = true;
+        result.isRecordedInTx = true;
+        result.latestAction = CONFIG.LOG_ACTION.RECORDED;
+        return result;
+      }
+
+      var logSheet = ss.getSheetByName(CONFIG.SHEETS.PROCESSING_LOGS);
+      if (logSheet && logSheet.getLastRow() > 1) {
+        var logVals = logSheet.getRange(2, 4, logSheet.getLastRow() - 1, 5).getValues();
+        for (var j = 0; j < logVals.length; j++) {
+          var logId = String(logVals[j][0] || '').trim();
+          var action = String(logVals[j][4] || '').trim();
+          if (logId === messageId) {
+            result.exists = true;
+            result.latestAction = action;
+            result.attemptCount++;
+          }
+        }
+      }
+    } catch (e) {
+      Logger.log('Warning getMessageLatestStatus: ' + e.message);
+    }
+    return result;
+  }
+
+  /**
+   * Helper: Fetch unresolved items requiring human review from Processing Logs
+   */
+  function getUnresolvedReviewQueue(options, env) {
+    options = options || {};
+    var limit = options.limit || 50;
+    var queue = [];
+    try {
+      var ss = getTargetSpreadsheet(env);
+      if (!ss) return queue;
+
+      var logSheet = ss.getSheetByName(CONFIG.SHEETS.PROCESSING_LOGS);
+      if (!logSheet || logSheet.getLastRow() <= 1) return queue;
+
+      var rows = logSheet.getRange(2, 1, logSheet.getLastRow() - 1, PROCESSING_LOGS_COLUMNS.length).getValues();
+      var latestMap = new Map();
+      var detailsMap = new Map();
+
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        var logId = String(r[0] || '');
+        var ts = r[1] instanceof Date ? r[1].toISOString() : String(r[1] || '');
+        var msgId = String(r[3] || '');
+        var bank = String(r[4] || '');
+        var subj = String(r[5] || '');
+        var action = String(r[7] || '');
+        var reason = String(r[8] || '');
+
+        if (msgId && msgId !== '-') {
+          latestMap.set(msgId, action);
+          if (action === (CONFIG.LOG_ACTION && CONFIG.LOG_ACTION.FLAGGED_REVIEW) || action === 'FLAGGED_REVIEW') {
+            detailsMap.set(msgId, {
+              log_id: logId,
+              timestamp: ts,
+              source_message_id: msgId,
+              bank_detected: bank,
+              subject_sanitized: subj,
+              reason: reason
+            });
+          }
+        }
+      }
+
+      var txSheet = ss.getSheetByName(CONFIG.SHEETS.TRANSACTIONS);
+      var recordedIds = new Set();
+      if (txSheet && txSheet.getLastRow() > 1) {
+        var txVals = txSheet.getRange(2, 12, txSheet.getLastRow() - 1, 1).getValues();
+        for (var t = 0; t < txVals.length; t++) {
+          var id = String(txVals[t][0] || '').trim();
+          if (id) recordedIds.add(id);
+        }
+      }
+
+      detailsMap.forEach(function(item, msgId) {
+        if (latestMap.get(msgId) === (CONFIG.LOG_ACTION && CONFIG.LOG_ACTION.FLAGGED_REVIEW || 'FLAGGED_REVIEW') &&
+            !recordedIds.has(msgId)) {
+          queue.push(item);
+        }
+      });
+
+      if (queue.length > limit) {
+        queue = queue.slice(0, limit);
+      }
+    } catch (e) {
+      Logger.log('Warning getUnresolvedReviewQueue: ' + e.message);
+    }
+    return queue;
+  }
+
+  /**
    * Save a verified or parsed transaction into the Transactions sheet
    */
+  function ensureTransactionsCol14Header(sheet) {
+    try {
+      if (sheet && sheet.getLastRow() >= 1) {
+        var existingCol14 = String(sheet.getRange(1, TRANSACTION_COLUMNS.length).getValue() || '').trim();
+        if (existingCol14 !== 'matched_payment_id') {
+          sheet.getRange(1, TRANSACTION_COLUMNS.length).setValue('matched_payment_id');
+        }
+      }
+    } catch (hdrErr) {
+      // Non-fatal in minimal test mocks
+    }
+  }
+
   function saveTransaction(tx, env) {
     var ss = getTargetSpreadsheet(env);
     var sheet = ss.getSheetByName(CONFIG.SHEETS.TRANSACTIONS);
@@ -488,6 +671,9 @@ var SpreadsheetService = (function() {
       setupDatabase(env);
       sheet = ss.getSheetByName(CONFIG.SHEETS.TRANSACTIONS);
     }
+
+    // Backward-compatible schema upgrade for existing 13-column legacy sheets
+    ensureTransactionsCol14Header(sheet);
 
     var rowData = [
       tx.transaction_id || '',
@@ -502,7 +688,8 @@ var SpreadsheetService = (function() {
       tx.verification_status || CONFIG.VERIFICATION_STATUS.UNVERIFIED,
       tx.processing_status || CONFIG.PROCESSING_STATUS.PROCESSED,
       tx.source_message_id || '',
-      tx.transaction_category || CONFIG.TRANSACTION_CATEGORY.UNCATEGORIZED
+      tx.transaction_category || CONFIG.TRANSACTION_CATEGORY.UNCATEGORIZED,
+      tx.matched_payment_id ? String(tx.matched_payment_id).trim() : ''
     ];
 
     sheet.appendRow(rowData);
@@ -625,7 +812,8 @@ var SpreadsheetService = (function() {
         verification_status: String(row[9]),
         processing_status: String(row[10]),
         source_message_id: String(row[11]),
-        transaction_category: txCategory
+        transaction_category: txCategory,
+        matched_payment_id: row[13] ? String(row[13]).trim() : ''
       };
 
       if (options.bank && options.bank !== 'ALL') {
@@ -679,7 +867,8 @@ var SpreadsheetService = (function() {
   /**
    * Update transaction verification status (reconciliation)
    */
-  function updateTransactionStatus(transactionId, newStatus, env) {
+  function updateTransactionStatus(transactionId, newStatus, env, options) {
+    var opts = options || {};
     var validStatuses = [
       CONFIG.VERIFICATION_STATUS.UNVERIFIED,
       CONFIG.VERIFICATION_STATUS.VERIFIED,
@@ -688,41 +877,267 @@ var SpreadsheetService = (function() {
     ];
 
     if (validStatuses.indexOf(newStatus) === -1) {
-      return { success: false, message: 'Status tidak valid: ' + newStatus };
+      return { success: false, statusCode: 400, message: 'Status tidak valid: ' + newStatus };
     }
 
+    var lock = LockService.getScriptLock();
+    if (!lock.tryLock(15000)) {
+      return {
+        success: false,
+        statusCode: 429,
+        error: 'LOCK_TIMEOUT',
+        message: 'Sistem sedang sibuk memperbarui status transaksi. Silakan coba lagi.'
+      };
+    }
+
+    try {
+      var ss = getTargetSpreadsheet(env);
+      var sheet = ss.getSheetByName(CONFIG.SHEETS.TRANSACTIONS);
+      if (!sheet || sheet.getLastRow() <= 1) {
+        return { success: false, statusCode: 404, message: 'Data transaksi kosong.' };
+      }
+
+      var lastCol = Math.max(TRANSACTION_COLUMNS.length, 14);
+      var rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, lastCol).getValues();
+      for (var i = 0; i < rows.length; i++) {
+        if (String(rows[i][0]).trim() === String(transactionId).trim()) {
+          var row = i + 2;
+          var source = String(rows[i][8] || '').trim().toUpperCase();
+          var currentStatus = String(rows[i][9] || '').trim().toUpperCase();
+          var matchedPaymentId = rows[i][13] ? String(rows[i][13]).trim() : '';
+
+          if (source === CONFIG.TRANSACTION_SOURCE.MIDTRANS_WEBHOOK) {
+            return {
+              success: false,
+              statusCode: 409,
+              error: 'MIDTRANS_MANAGED_BY_GATEWAY',
+              message: 'Transaksi Midtrans dikelola eksklusif oleh webhook settlement dan tidak dapat diubah manual lewat jalur ini.'
+            };
+          }
+
+          if (matchedPaymentId && newStatus !== currentStatus) {
+            return {
+              success: false,
+              statusCode: 409,
+              error: 'TRANSACTION_ALREADY_LINKED',
+              message: 'Transaksi sudah tertaut ke payment (' + matchedPaymentId + ') dan tidak dapat diubah status verifikasinya secara terpisah.'
+            };
+          }
+
+          if (source === CONFIG.TRANSACTION_SOURCE.GMAIL_AUTO &&
+              newStatus === CONFIG.VERIFICATION_STATUS.VERIFIED &&
+              !matchedPaymentId) {
+            return {
+              success: false,
+              statusCode: 400,
+              error: 'GMAIL_AUTO_REQUIRES_MANUAL_RECONCILIATION',
+              message: 'Transaksi GMAIL_AUTO tidak boleh diubah menjadi VERIFIED tanpa payment_id dan proses rekonsiliasi manual.'
+            };
+          }
+
+          var actorId = String(opts.actor_user_id || '').trim() || 'SYSTEM';
+          var reasonText = String(opts.reason || '').trim() ||
+            ('Manual verification status update: ' + (currentStatus || '-') + ' -> ' + newStatus);
+
+          sheet.getRange(row, 10).setValue(newStatus);
+
+          try {
+            logAudit({
+              action: CONFIG.AUDIT_ACTIONS.VERIFY_TRANSACTION,
+              actor_user_id: actorId,
+              entity_type: 'transactions',
+              entity_id: String(transactionId).trim(),
+              reason: reasonText,
+              before_state: { verification_status: currentStatus, source: source },
+              after_state: { verification_status: newStatus },
+              status: 'COMMITTED'
+            }, { isCritical: true, throwOnError: true }, env);
+          } catch (auditErr) {
+            // Rollback verification_status if critical audit log fails
+            try {
+              sheet.getRange(row, 10).setValue(currentStatus);
+            } catch (rbErr) {}
+            return {
+              success: false,
+              statusCode: 500,
+              error: 'CRITICAL_AUDIT_FAILED',
+              message: 'Gagal mencatat audit verifikasi transaksi; perubahan status dibatalkan: ' + auditErr.message
+            };
+          }
+
+          return {
+            success: true,
+            statusCode: 200,
+            transaction_id: transactionId,
+            previous_status: currentStatus,
+            new_status: newStatus,
+            actor_user_id: actorId
+          };
+        }
+      }
+
+      return { success: false, statusCode: 404, error: 'TRANSACTION_NOT_FOUND', message: 'Transaksi tidak ditemukan: ' + transactionId };
+    } finally {
+      try {
+        lock.releaseLock();
+      } catch (releaseErr) {
+        // Ignore release error if lock expired
+      }
+    }
+  }
+
+  function isDashboardCountableDonation(tx) {
+    if (!tx || !isDonationTransaction(tx)) return false;
+    var verStatus = String(tx.verification_status || '').trim().toUpperCase();
+    var src = String(tx.source || '').trim().toUpperCase();
+
+    if (src === CONFIG.TRANSACTION_SOURCE.GMAIL_AUTO) {
+      // Gmail bank inflow counts as donation ONLY when explicitly reconciled & verified with payment link
+      var matchedPid = String(tx.matched_payment_id || '').trim();
+      return verStatus === CONFIG.VERIFICATION_STATUS.VERIFIED && Boolean(matchedPid);
+    }
+
+    if (src === CONFIG.TRANSACTION_SOURCE.MIDTRANS_WEBHOOK) {
+      return verStatus === CONFIG.VERIFICATION_STATUS.VERIFIED;
+    }
+
+    // Explicit non-Gmail simulation/manual donation intents
+    return verStatus !== CONFIG.VERIFICATION_STATUS.REJECTED;
+  }
+
+  function readSheetAsObjectsMap(ss, tableName, keyField) {
+    var result = { byKey: {}, list: [] };
+    if (!ss) return result;
+    var sheet = ss.getSheetByName(tableName);
+    if (!sheet || sheet.getLastRow() <= 1) return result;
+    var cols = getTableColumns(tableName);
+    if (!cols || cols.length === 0) return result;
+    var rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, cols.length).getValues();
+    for (var i = 0; i < rows.length; i++) {
+      if (!rows[i][0]) continue;
+      var obj = {};
+      for (var c = 0; c < cols.length; c++) {
+        obj[cols[c]] = rows[i][c];
+      }
+      result.list.push(obj);
+      var k = String(obj[keyField] || '').trim();
+      if (k) result.byKey[k] = obj;
+    }
+    return result;
+  }
+
+  function buildDashboardLinkMaps(env) {
     var ss = getTargetSpreadsheet(env);
-    var sheet = ss.getSheetByName(CONFIG.SHEETS.TRANSACTIONS);
-    if (!sheet || sheet.getLastRow() <= 1) {
-      return { success: false, message: 'Data transaksi kosong.' };
+    var payData = readSheetAsObjectsMap(ss, CONFIG.SHEETS.PAYMENTS, 'id');
+    var donData = readSheetAsObjectsMap(ss, CONFIG.SHEETS.DONATIONS, 'id');
+    var byExtRef = {};
+    var extRefConflict = {};
+    var byPayNumber = {};
+    for (var i = 0; i < payData.list.length; i++) {
+      var p = payData.list[i];
+      var extRef = String(p.external_reference_id || '').trim();
+      if (extRef) {
+        if (byExtRef[extRef] && byExtRef[extRef].id !== p.id) {
+          extRefConflict[extRef] = true;
+        } else {
+          byExtRef[extRef] = p;
+        }
+      }
+      var pNum = String(p.payment_number || '').trim();
+      if (pNum && !byPayNumber[pNum]) {
+        byPayNumber[pNum] = p;
+      }
     }
+    return {
+      paymentById: payData.byKey,
+      donationById: donData.byKey,
+      paymentByExtRef: byExtRef,
+      extRefConflict: extRefConflict,
+      paymentByNumber: byPayNumber
+    };
+  }
 
-    var ids = sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).getValues();
-    for (var i = 0; i < ids.length; i++) {
-      if (String(ids[i][0]).trim() === String(transactionId).trim()) {
-        var row = i + 2;
-        sheet.getRange(row, 10).setValue(newStatus);
-        return {
-          success: true,
-          transaction_id: transactionId,
-          new_status: newStatus
-        };
+  function resolveDashboardTransactionNet(tx, linkMaps) {
+    var grossAmt = Number(tx.amount) || 0;
+    var matchedPid = String(tx.matched_payment_id || '').trim();
+    var txKey = String(tx.transaction_id || '').trim();
+    var src = String(tx.source || '').trim().toUpperCase();
+    var payment = null;
+
+    if (matchedPid && linkMaps.paymentById[matchedPid]) {
+      payment = linkMaps.paymentById[matchedPid];
+    } else if (src === CONFIG.TRANSACTION_SOURCE.MIDTRANS_WEBHOOK) {
+      if (txKey && linkMaps.paymentByExtRef[txKey] && !linkMaps.extRefConflict[txKey]) {
+        payment = linkMaps.paymentByExtRef[txKey];
+      } else {
+        var srcMsg = String(tx.source_message_id || '').trim();
+        if (srcMsg && linkMaps.paymentByNumber[srcMsg]) {
+          payment = linkMaps.paymentByNumber[srcMsg];
+        }
       }
     }
 
-    return { success: false, message: 'Transaksi tidak ditemukan: ' + transactionId };
+    var resolvedPayKey = payment ? String(payment.id || '').trim() : matchedPid;
+    var donation = (payment && payment.donation_id)
+      ? (linkMaps.donationById[String(payment.donation_id).trim()] || null)
+      : null;
+
+    // Legacy / standalone transactions without Donations/Payments metadata keep gross amount safely.
+    if (!donation) {
+      return {
+        net_amount: grossAmt,
+        pay_key: resolvedPayKey
+      };
+    }
+
+    var donStatus = String(donation.status || '').trim().toUpperCase();
+    if (donStatus === CONFIG.DONATION_STATUS.IN_DOUBT ||
+        donStatus === CONFIG.DONATION_STATUS.EXPIRED ||
+        donStatus === CONFIG.DONATION_STATUS.CANCELLED ||
+        donStatus === CONFIG.DONATION_STATUS.PENDING) {
+      return {
+        net_amount: 0,
+        pay_key: resolvedPayKey
+      };
+    }
+
+    if (donStatus === CONFIG.DONATION_STATUS.REFUNDED) {
+      // Matches getProgramCollectedTotal() SSOT rule: full REFUNDED yields 0 net contribution.
+      return {
+        net_amount: 0,
+        pay_key: resolvedPayKey
+      };
+    }
+
+    // PAID or PARTIAL: apply identical SSOT calculateNetCollectedAmount(received, refunded).
+    var rawReceived = (Number(donation.actual_received_amount) > 0)
+      ? donation.actual_received_amount
+      : grossAmt;
+    var rawRefund = (donation.refunded_amount !== '' &&
+      donation.refunded_amount !== undefined &&
+      donation.refunded_amount !== null)
+      ? donation.refunded_amount
+      : 0;
+
+    return {
+      net_amount: calculateNetCollectedAmount(rawReceived, rawRefund),
+      pay_key: resolvedPayKey
+    };
   }
 
   /**
    * Compute comprehensive dashboard metrics
    */
   function getDashboardSummary(env) {
-    var transactions = getTransactions({ limit: 1000 }, env);
+    var transactions = getTransactions({ limit: 100000 }, env);
     var bankConfigs = getBankConfigurations(env);
+    var linkMaps = buildDashboardLinkMaps(env);
     
     var totalAccumulated = 0;
     var donationsToday = 0;
     var totalIncomingCount = 0;
+    var seenDonationTxIds = {};
+    var seenDonationPaymentIds = {};
     var bankBreakdown = {
       BRI: 0,
       JAGO: 0,
@@ -745,8 +1160,7 @@ var SpreadsheetService = (function() {
 
     transactions.forEach(function(tx) {
       var isCredit = tx.transaction_type === CONFIG.TRANSACTION_TYPE.CREDIT;
-      var isDonation = isDonationTransaction(tx);
-      var amt = Number(tx.amount) || 0;
+      var isCountable = isDashboardCountableDonation(tx);
       var txDate = tx.transaction_date ? tx.transaction_date.split('T')[0] : todayStr;
       var txMonth = txDate.substring(0, 7);
 
@@ -756,27 +1170,37 @@ var SpreadsheetService = (function() {
 
       if (isCredit && tx.verification_status !== CONFIG.VERIFICATION_STATUS.REJECTED) {
         // total_incoming_transactions counts every accepted CREDIT, but donation
-        // totals only count the explicit DONATION category.
+        // totals only count verified/reconciled DONATION entries net of refunds without double counting.
         totalIncomingCount++;
       }
 
-      if (isDonation && tx.verification_status !== CONFIG.VERIFICATION_STATUS.REJECTED) {
-        totalAccumulated += amt;
+      if (isCountable) {
+        var resolved = resolveDashboardTransactionNet(tx, linkMaps);
+        var txKey = String(tx.transaction_id || '').trim();
+        var payKey = String(resolved.pay_key || '').trim();
+        if ((txKey && seenDonationTxIds[txKey]) || (payKey && seenDonationPaymentIds[payKey])) {
+          return;
+        }
+        if (txKey) seenDonationTxIds[txKey] = true;
+        if (payKey) seenDonationPaymentIds[payKey] = true;
+
+        var netAmt = resolved.net_amount;
+        totalAccumulated += netAmt;
 
         if (txDate === todayStr) {
-          donationsToday += amt;
+          donationsToday += netAmt;
         }
 
         var b = (tx.bank || '').toUpperCase();
         if (b.indexOf('JAGO') !== -1) b = 'JAGO';
         if (bankBreakdown[b] !== undefined) {
-          bankBreakdown[b] += amt;
+          bankBreakdown[b] += netAmt;
         } else {
-          bankBreakdown.OTHER += amt;
+          bankBreakdown.OTHER += netAmt;
         }
 
-        dailyTotals[txDate] = (dailyTotals[txDate] || 0) + amt;
-        monthlyTotals[txMonth] = (monthlyTotals[txMonth] || 0) + amt;
+        dailyTotals[txDate] = (dailyTotals[txDate] || 0) + netAmt;
+        monthlyTotals[txMonth] = (monthlyTotals[txMonth] || 0) + netAmt;
       }
     });
 
@@ -936,6 +1360,10 @@ var SpreadsheetService = (function() {
     var sheet = ss.getSheetByName(tableName);
     if (!sheet || sheet.getLastRow() <= 1) return { success: false, error: 'Table empty or not found' };
 
+    if (tableName === CONFIG.SHEETS.TRANSACTIONS) {
+      ensureTransactionsCol14Header(sheet);
+    }
+
     var cols = getTableColumns(tableName);
     var data = sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).getValues();
     var targetRow = -1;
@@ -965,6 +1393,8 @@ var SpreadsheetService = (function() {
   var CRITICAL_AUDIT_ACTIONS = [
     CONFIG.AUDIT_ACTIONS.UPDATE_PAYMENT_STATUS,
     CONFIG.AUDIT_ACTIONS.VERIFY_TRANSACTION,
+    CONFIG.AUDIT_ACTIONS.MANUAL_RECONCILIATION_MATCH,
+    CONFIG.AUDIT_ACTIONS.MANUAL_RECONCILIATION_REJECT,
     CONFIG.AUDIT_ACTIONS.REFUND_PAYMENT
   ];
 
@@ -1418,7 +1848,7 @@ var SpreadsheetService = (function() {
       'PARTIAL': ['PAID', 'REFUNDED'],
       'PAID': ['REFUNDED'],
       'IN_DOUBT': ['CANCELLED', 'PAID'],
-      'EXPIRED': [],
+      'EXPIRED': ['IN_DOUBT'],
       'CANCELLED': [],
       'REFUNDED': []
     };
@@ -1584,10 +2014,16 @@ var SpreadsheetService = (function() {
         return (p === CONFIG.PAYMENT_STATUS.REFUNDED);
 
       case CONFIG.DONATION_STATUS.IN_DOUBT:
-        // IN_DOUBT occurs when payment creation failed and compensating rollback failed.
-        // Payment is FAILED, INITIATED, or PENDING awaiting manual resolution.
+        // IN_DOUBT occurs when payment creation failed, compensating rollback failed,
+        // or a late gateway settlement arrived after EXPIRED requiring manual review.
+        // Payment is FAILED, INITIATED, PENDING, or EXPIRED awaiting manual resolution.
         // It is strictly NEVER SUCCESS or REFUNDED.
-        return (p === CONFIG.PAYMENT_STATUS.FAILED || p === CONFIG.PAYMENT_STATUS.INITIATED || p === CONFIG.PAYMENT_STATUS.PENDING);
+        return (
+          p === CONFIG.PAYMENT_STATUS.FAILED ||
+          p === CONFIG.PAYMENT_STATUS.INITIATED ||
+          p === CONFIG.PAYMENT_STATUS.PENDING ||
+          p === CONFIG.PAYMENT_STATUS.EXPIRED
+        );
 
       default:
         return false;
@@ -1738,6 +2174,9 @@ var SpreadsheetService = (function() {
     transactionExists: transactionExists,
     messageExists: messageExists,
     processingLogExists: processingLogExists,
+    getProcessedMessageIdSet: getProcessedMessageIdSet,
+    getMessageLatestStatus: getMessageLatestStatus,
+    getUnresolvedReviewQueue: getUnresolvedReviewQueue,
     getTransactions: getTransactions,
     getBankConfigurations: getBankConfigurations,
     updateTransactionStatus: updateTransactionStatus,

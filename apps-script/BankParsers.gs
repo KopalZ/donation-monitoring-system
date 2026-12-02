@@ -17,6 +17,7 @@ var BankParsers = (function() {
     if (!amountStr) return 0;
     var clean = String(amountStr).trim();
     clean = clean.replace(/^(Rp\.?|IDR)\s*/i, '').trim();
+    clean = clean.replace(/,\s*-+$/, '').trim();
 
     if (clean.indexOf('.') !== -1 && clean.indexOf(',') !== -1) {
       if (clean.indexOf('.') < clean.indexOf(',')) {
@@ -25,16 +26,25 @@ var BankParsers = (function() {
         clean = clean.replace(/,/g, '');
       }
     } else if (clean.indexOf('.') !== -1 && clean.indexOf(',') === -1) {
-      var parts = clean.split('.');
-      if (parts.length > 2) {
-        clean = clean.replace(/\./g, '');
-      } else if (parts[1] && parts[1].length === 3) {
-        clean = clean.replace(/\./g, '');
+      var matchDot = clean.match(/^(\d+(?:\.\d+)+)(.*)$/);
+      if (matchDot) {
+        var numPart = matchDot[1];
+        var parts = numPart.split('.');
+        if (parts.length > 2 || (parts[1] && parts[1].length === 3)) {
+          clean = numPart.replace(/\./g, '');
+        }
+      } else {
+        var parts = clean.split('.');
+        if (parts.length > 2) {
+          clean = clean.replace(/\./g, '');
+        } else if (parts[1] && parts[1].replace(/\D/g, '').length === 3) {
+          clean = parts[0] + parts[1].replace(/\D/g, '');
+        }
       }
     } else if (clean.indexOf(',') !== -1 && clean.indexOf('.') === -1) {
       var parts = clean.split(',');
-      if (parts[1] && parts[1].length === 3) {
-        clean = clean.replace(/,/g, '');
+      if (parts[1] && parts[1].replace(/\D/g, '').length === 3) {
+        clean = parts[0] + parts[1].replace(/\D/g, '');
       } else {
         clean = clean.replace(',', '.');
       }
@@ -140,7 +150,14 @@ var BankParsers = (function() {
     var labelRe = new RegExp('^\\s*' + label + '\\s*[:]?\\s*$', 'i');
     for (var i = 0; i < lines.length; i++) {
       if (labelRe.test(lines[i])) {
-        var next = String(lines[i + 1] || '').trim();
+        var next = '';
+        for (var j = i + 1; j < lines.length; j++) {
+          var trimmed = String(lines[j] || '').trim();
+          if (trimmed) {
+            next = trimmed;
+            break;
+          }
+        }
         if (!next) return null;
         for (var k = 0; k < knownLabels.length; k++) {
           if (new RegExp('^' + knownLabels[k] + '\\b', 'i').test(next)) return null;
@@ -228,8 +245,8 @@ var BankParsers = (function() {
       };
     }
 
-    // Check 3: Credit vs Debit (explicit type line first; ambiguous => NEEDS_REVIEW)
-    var txType = detectTransactionType(body, subject);
+    // Check 3: Credit vs Debit (body evidence required; never classify from subject alone)
+    var txType = detectTransactionType(body, '');
     if (!txType) {
       return {
         classification: CONFIG.EMAIL_CLASSIFICATION.UNRECOGNIZED_FORMAT,
@@ -240,50 +257,115 @@ var BankParsers = (function() {
     }
 
     // Known structural labels in Jago label-above-value receipts
-    var JAGO_LABELS = ['Ringkasan transaksi', 'Dari', 'Ke', 'Jumlah', 'Tanggal Transaksi',
-      'Status Transaksi', 'Nama Acquirer', 'Lokasi Merchant', 'ID Terminal', 'PAN Nasabah', 'Jumlah Tip'];
+    var JAGO_LABELS = [
+      'Ringkasan transaksi', 'Detail transaksi',
+      'Tipe Transaksi', 'Jenis Transaksi',
+      'Dari Kantong', 'Rekening Sumber', 'Dari',
+      'Kantong Tujuan', 'Rekening Tujuan', 'Ke Rekening', 'Ke',
+      'Jumlah Uang', 'Jumlah Transfer', 'Jumlah Tip', 'Jumlah', 'Nominal',
+      'Tanggal Transaksi', 'Waktu Transaksi', 'Tanggal', 'Waktu',
+      'Status Transaksi', 'Nama Acquirer', 'Lokasi Merchant', 'ID Terminal', 'PAN Nasabah',
+      'Merchant', 'Catatan', 'Pesan', 'Keterangan', 'Berita',
+      'No\\.?\\s*Referensi', 'Nomor\\s*Referensi', 'ID\\s*Transaksi', 'Ref\\s*ID',
+      'Rekening', 'Kantong'
+    ];
+    var jagoExactLabelRe = new RegExp('^\\s*(?:' + JAGO_LABELS.join('|') + ')\\s*[:]?\\s*$', 'i');
 
-    // Nominal (same-line label first, then label-above-value layout)
-    var amtMatch = body.match(/(?:Nominal|Jumlah\s*Uang|Jumlah\s*Transfer|Jumlah)\s*[:]\s*([^\r\n]+)/i);
-    if (!amtMatch) {
-      var amtNext = extractLabelAboveValueField(body, 'Jumlah', JAGO_LABELS);
-      amtMatch = amtNext ? [null, amtNext] : body.match(/(?:sebesar|sejumlah)\s*(Rp\.?\s*[\d\.,]+|IDR\s*[\d\.,]+)/i);
+    function extractJagoAboveValue(labels) {
+      var lines = String(body).split(/\r?\n/);
+      for (var li = 0; li < labels.length; li++) {
+        var labelRe = new RegExp('^\\s*' + labels[li] + '\\s*[:]?\\s*$', 'i');
+        for (var i = 0; i < lines.length; i++) {
+          if (labelRe.test(lines[i])) {
+            var next = '';
+            for (var j = i + 1; j < lines.length; j++) {
+              var trimmed = String(lines[j] || '').trim();
+              if (trimmed) {
+                next = trimmed;
+                break;
+              }
+            }
+            if (!next || jagoExactLabelRe.test(next)) break;
+            return next;
+          }
+        }
+      }
+      return null;
     }
-    var amount = amtMatch ? parseIndonesianAmount(amtMatch[1]) : 0;
 
-    // Pocket / Account alias
-    var pocketMatch = body.match(/(?:Kantong\s*Tujuan|Dari\s*Kantong|Rekening\s*Tujuan|Ke\s*Rekening|No\.?\s*Rekening|Rekening|Kantong)\s*[:]\s*([^\r\n]+)/i);
-    var rawPocket = pocketMatch ? pocketMatch[1].trim() : 'Kantong Utama';
+    function extractJagoField(sameLineRe, aboveLabels) {
+      var m = body.match(sameLineRe);
+      if (m && m[1] && m[1].trim() && !jagoExactLabelRe.test(m[1].trim())) {
+        return m[1].trim();
+      }
+      return aboveLabels ? extractJagoAboveValue(aboveLabels) : null;
+    }
+
+    // Nominal (same-line label first, then label-above-value layout, then sentence phrasing)
+    var rawAmount = extractJagoField(
+      /(?:Nominal|Jumlah\s*Uang|Jumlah\s*Transfer|Jumlah)[ \t]*[:][ \t]*([^\r\n]+)/i,
+      ['Nominal', 'Jumlah Uang', 'Jumlah Transfer', 'Jumlah']
+    );
+    if (!rawAmount) {
+      var amtSentence = body.match(/(?:sebesar|sejumlah)\s*(Rp\.?\s*[\d\.,]+|IDR\s*[\d\.,]+)/i);
+      rawAmount = amtSentence ? amtSentence[1] : null;
+    }
+    var amount = rawAmount ? parseIndonesianAmount(rawAmount) : 0;
+
+    // Counterparty / Kantong extraction (differentiate Dari vs Ke by direction)
+    var dariVal = extractJagoField(
+      /(?:Dari\s*Kantong|Rekening\s*Sumber|Dari)[ \t]*[:][ \t]*([^\r\n]+)/i,
+      ['Dari Kantong', 'Rekening Sumber', 'Dari']
+    );
+    var keVal = extractJagoField(
+      /(?:Kantong\s*Tujuan|Rekening\s*Tujuan|Ke\s*Rekening|Ke)[ \t]*[:][ \t]*([^\r\n]+)/i,
+      ['Kantong Tujuan', 'Rekening Tujuan', 'Ke Rekening', 'Ke']
+    );
+    var genericPocket = extractJagoField(
+      /(?:No\.?\s*Rekening|Rekening|Kantong)[ \t]*[:][ \t]*([^\r\n]+)/i,
+      ['No\\.?\\s*Rekening', 'Rekening', 'Kantong']
+    );
+
+    // Account alias belongs to our own Jago pocket: destination on CREDIT, source on DEBIT
+    var explicitCreditPocket = extractJagoField(
+      /(?:Kantong\s*Tujuan|Rekening\s*Tujuan|Ke\s*Rekening)[ \t]*[:][ \t]*([^\r\n]+)/i,
+      ['Kantong Tujuan', 'Rekening Tujuan', 'Ke Rekening']
+    );
+    var rawPocket = (txType === CONFIG.TRANSACTION_TYPE.CREDIT)
+      ? (explicitCreditPocket || genericPocket || keVal || 'Kantong Utama')
+      : (dariVal || genericPocket || explicitCreditPocket || 'Kantong Utama');
     var maskedPocket = maskAccountNumber('JAGO', rawPocket);
 
     // Date (same-line label first, then label-above-value layout)
-    var dateMatch = body.match(/(?:Waktu\s*Transaksi|Tanggal\s*(?:&|dan)?\s*Waktu|Tanggal|Waktu)\s*[:]\s*([^\r\n]+)/i);
-    if (!dateMatch) {
-      var dateNext = extractLabelAboveValueField(body, 'Tanggal Transaksi', JAGO_LABELS) ||
-        extractLabelAboveValueField(body, 'Tanggal', JAGO_LABELS);
-      dateMatch = dateNext ? [null, dateNext] : null;
-    }
-    var txDate = dateMatch ? parseIndonesianDate(dateMatch[1]) : new Date().toISOString();
+    var rawDate = extractJagoField(
+      /(?:Waktu\s*Transaksi|Tanggal\s*(?:&|dan)?\s*Waktu|Tanggal|Waktu)[ \t]*[:][ \t]*([^\r\n]+)/i,
+      ['Tanggal Transaksi', 'Waktu Transaksi', 'Tanggal', 'Waktu']
+    );
+    var txDate = rawDate ? parseIndonesianDate(rawDate) : new Date().toISOString();
 
-    // Recipient / merchant name ("Ke") in label-above-value layout
-    var keNext = extractLabelAboveValueField(body, 'Ke', JAGO_LABELS);
+    // Notes / Description (same-line or label-above-value notes/merchant, then direction-aware counterparty)
+    var noteOrMerchant = extractJagoField(
+      /(?:Catatan|Pesan|Keterangan|Berita|Merchant)[ \t]*[:][ \t]*([^\r\n]+)/i,
+      ['Catatan', 'Pesan', 'Keterangan', 'Berita', 'Merchant']
+    );
+    var counterpartyFallback = (txType === CONFIG.TRANSACTION_TYPE.CREDIT) ? dariVal : keVal;
+    var description = maskSensitiveText(noteOrMerchant || counterpartyFallback || 'Transaksi Bank Jago', 200);
 
-    // Notes / Description (masked before storage)
-    // Milestone 3.5.4-C: real-style Jago emails name the merchant explicitly.
-    var descMatch = body.match(/(?:Catatan|Pesan|Keterangan|Berita|Merchant)\s*[:]\s*([^\r\n]+)/i);
-    var description = maskSensitiveText(descMatch ? descMatch[1].trim() : (keNext || 'Transaksi Bank Jago'), 200);
     // A DEBIT with QRIS merchant metadata (acquirer/terminal/merchant location)
     // or an explicit merchant label is a purchase, not a transfer out.
+    var hasMerchantLabelAbove = !!extractJagoAboveValue(['Merchant', 'Lokasi Merchant', 'Nama Acquirer', 'ID Terminal']);
     var isMerchantPurchase = txType === CONFIG.TRANSACTION_TYPE.DEBIT &&
-      /(merchant\s*:|lokasi\s+merchant|nama\s+acquirer|id\s+terminal|qr\s?is)/i.test(body) &&
+      (/(merchant\s*:|lokasi\s+merchant|nama\s+acquirer|id\s+terminal|qr\s?is)/i.test(body) || hasMerchantLabelAbove) &&
       !/donasi|donatur|infaq|infak|zakat|wakaf|sedekah|sumbangan|amal|beasiswa/i.test(description + ' ' + subject);
     var category = isMerchantPurchase
       ? CONFIG.TRANSACTION_CATEGORY.PURCHASE
       : classifyTransactionCategory(txType, description, subject);
 
-    // Reference ID
-    var refMatch = body.match(/(?:No\.?\s*Referensi|ID\s*Transaksi|Ref\s*ID)\s*[:]\s*([^\r\n]+)/i);
-    var refId = refMatch ? refMatch[1].trim() : null;
+    // Reference ID (same-line or label-above-value)
+    var refId = extractJagoField(
+      /(?:No\.?\s*Referensi|Nomor\s*Referensi|ID\s*Transaksi|Ref\s*ID)[ \t]*[:][ \t]*([^\r\n]+)/i,
+      ['No\\.?\\s*Referensi', 'Nomor\\s*Referensi', 'ID\\s*Transaksi', 'Ref\\s*ID']
+    );
 
     if (amount <= 0) {
       return {
@@ -347,12 +429,33 @@ var BankParsers = (function() {
     }
 
     // Check 3: Credit vs Debit (explicit type line first; ambiguous => NEEDS_REVIEW)
+    var bodyStr = String(body || '');
+    var subjStr = String(subject || '');
+    var fullText = bodyStr + ' ' + subjStr;
+
+    // Context-bound BRI credit signals (never match bare substrings like 'termasuk' or footer 'menerima email ini')
+    var briExplicitCreditRe = /(\buang\s+masuk\b|\bdana\s+masuk\b|\btransfer\s+masuk\b|\bpembayaran\s+(?:diterima|masuk)\b|\bbayar\s+masuk\b|\bdana\s+diterima\b|\buang\s+diterima\b|\bmenerima\s+(?:uang|dana|transfer|pembayaran)\b|\b(?:transaksi|mutasi)\s+masuk\b|\bkredit\b|\bcredit\b|\binflow\b)/i;
+    var briTypeLine = bodyStr.match(/(?:^|[\r\n])\s*(?:Tipe\s*Transaksi|Jenis\s*Transaksi|Jenis\s*Mutasi|Tipe|Mutasi)\s*[:]?\s*([^\r\n]+)/i);
+    var briTypeLineCredit = briTypeLine ? /(\bmasuk\b|\bkredit\b|\bcredit\b|\bcr\b|\binflow\b|\bditerima\b)/i.test(briTypeLine[1]) : false;
+    var briTypeLineDebit = briTypeLine ? /(\bkeluar\b|\bdebit\b|\bdebet\b|\bdb\b|\boutflow\b)/i.test(briTypeLine[1]) : false;
+
     var txType = detectTransactionType(body, subject);
-    // Milestone 3.5.4-C (BRI-local): QRIS payment wording ("QRIS Bayar") carries no
-    // explicit debit token, but an outgoing QRIS payment is a DEBIT. detectTransactionType
-    // returned null above, so no conflicting credit signal was present.
-    if (!txType && /(qr\s?is|\bbayar\b|\bpembayaran\b)/i.test(String(body) + ' ' + String(subject)) &&
-        !/(diterima|menerima|masuk|\bkredit\b|\bcredit\b|\binflow\b)/i.test(String(body) + ' ' + String(subject))) {
+    var hasExplicitCreditSignal = (txType === CONFIG.TRANSACTION_TYPE.CREDIT) ||
+      briExplicitCreditRe.test(fullText) ||
+      (briTypeLineCredit && !briTypeLineDebit);
+
+    // BRI-local outgoing QRIS purchase detection (strictly purchase-worded QRIS, not generic 'QRIS' alone)
+    var isQrisPurchase = /(\bqris\s+bayar\b|\bpembelian\s+qris\b|\bpembayaran\s+qris\b|\bbayar\s+qris\b)/i.test(fullText) ||
+      /\bpembelian\s+qris\s+berhasil\b/i.test(subjStr);
+
+    if (hasExplicitCreditSignal) {
+      // Explicit credit signals take precedence over purchase wording (e.g. QRIS Masuk / Pembayaran QRIS diterima)
+      if (!txType && !briTypeLineDebit) {
+        txType = CONFIG.TRANSACTION_TYPE.CREDIT;
+      }
+      isQrisPurchase = false;
+    } else if (isQrisPurchase) {
+      // Confirmed outgoing QRIS purchase is strictly DEBIT even when no explicit DEBIT token exists
       txType = CONFIG.TRANSACTION_TYPE.DEBIT;
     }
     if (!txType) {
@@ -364,33 +467,105 @@ var BankParsers = (function() {
       };
     }
 
-    // Amount
-    var amountMatch = body.match(/(?:Nominal|Jumlah)\s*[:]\s*([^\r\n]+)/i);
+    // Amount extraction:
+    // Priority 1: "Nominal : Rp X" (standard BRI mutation & QRIS table row) or Nominal on its own line
+    var amountMatch = body.match(/(?:^|[\r\n])\s*Nominal\s*[:]?\s*(?:Rp\.?|IDR)?\s*([0-9][^\r\n]*)/i) ||
+                      body.match(/\bNominal\s*[:]?\s*(?:Rp\.?|IDR)?\s*([0-9][^\r\n]*)/i);
     var amount = amountMatch ? parseIndonesianAmount(amountMatch[1]) : 0;
 
-    // Account
-    var accMatch = body.match(/No\.?\s*Rekening\s*[:]\s*([^\r\n]+)/i);
+    // Fallback if Nominal label is above value
+    if (amount <= 0) {
+      var nominalAbove = extractLabelAboveValueField(body, 'Nominal', ['Tip', 'Total Transaksi', 'Keterangan', 'Jenis Transaksi']);
+      if (nominalAbove) {
+        amount = parseIndonesianAmount(nominalAbove);
+      }
+    }
+
+    // Priority 2: "Jumlah : Rp X" (legacy/general transfer notifications)
+    if (amount <= 0) {
+      var jumlahMatch = body.match(/(?:^|[\r\n])\s*Jumlah\s*[:]?\s*(?:Rp\.?|IDR)?\s*([0-9][^\r\n]*)/i) ||
+                        body.match(/\bJumlah\s*[:]?\s*(?:Rp\.?|IDR)?\s*([0-9][^\r\n]*)/i);
+      amount = jumlahMatch ? parseIndonesianAmount(jumlahMatch[1]) : 0;
+      if (amount <= 0) {
+        var jumlahAbove = extractLabelAboveValueField(body, 'Jumlah', ['Terima kasih', 'Keterangan', 'Detail Transaksi']);
+        if (jumlahAbove) {
+          amount = parseIndonesianAmount(jumlahAbove);
+        }
+      }
+    }
+
+    // Priority 3: "Total Transaksi : Rp X" ONLY if Nominal is missing/zero (QRIS receipt fallback).
+    // Invariant: NEVER sum Nominal and Total Transaksi (produces single amount e.g. Rp 9.500, not Rp 19.000).
+    if (amount <= 0 && isQrisPurchase) {
+      var totalMatch = body.match(/(?:^|[\r\n])\s*Total\s*Transaksi\s*[:]?\s*(?:Rp\.?|IDR)?\s*([0-9][^\r\n]*)/i) ||
+                       body.match(/\bTotal\s*Transaksi\s*[:]?\s*(?:Rp\.?|IDR)?\s*([0-9][^\r\n]*)/i);
+      if (totalMatch) {
+        amount = parseIndonesianAmount(totalMatch[1]);
+      }
+      if (amount <= 0) {
+        var totalAbove = extractLabelAboveValueField(body, 'Total Transaksi', ['Terima kasih', 'Keterangan', 'Detail Transaksi', 'Jenis Transaksi']);
+        if (totalAbove) {
+          amount = parseIndonesianAmount(totalAbove);
+        }
+      }
+    }
+
+    // Account (supports Rekening Sumber Dana, Sumber Dana, No. Rekening, Nomor Rekening; optional ':' for HTML tables)
+    var accMatch = body.match(/(?:Rekening\s*Sumber\s*Dana|Sumber\s*Dana|No\.?\s*Rekening|Nomor\s*Rekening)[ \t]*[:]?[ \t]*([0-9][^\r\n]*)/i) ||
+                   body.match(/(?:Rekening\s*Sumber\s*Dana|Sumber\s*Dana|No\.?\s*Rekening|Nomor\s*Rekening)\s*[:]\s*([^\r\n]+)/i);
     var rawAcc = accMatch ? accMatch[1].trim() : '';
+    if (!rawAcc) {
+      var accAbove = extractLabelAboveValueField(body, 'Rekening Sumber Dana', ['Jenis Transaksi', 'Nama', 'Nominal', 'Tanggal']) ||
+                     extractLabelAboveValueField(body, 'Sumber Dana', ['Jenis Transaksi', 'Nama', 'Nominal', 'Tanggal']) ||
+                     extractLabelAboveValueField(body, 'No\\.?\\s*Rekening', ['Jenis Transaksi', 'Nama', 'Nominal', 'Tanggal']) ||
+                     extractLabelAboveValueField(body, 'Nomor\\s*Rekening', ['Jenis Transaksi', 'Nama', 'Nominal', 'Tanggal']);
+      if (accAbove) rawAcc = accAbove.trim();
+    }
 
     // Date
-    var dateMatch = body.match(/(?:Waktu|Tanggal\s*(?:&|dan)?\s*Waktu|Tanggal)\s*[:]\s*([^\r\n]+)/i);
+    var dateMatch = body.match(/(?:Waktu\s*Transaksi|Tanggal\s*(?:&|dan)?\s*Waktu|Tanggal|Waktu)\s*[:]\s*([^\r\n]+)/i);
     var txDate = dateMatch ? parseIndonesianDate(dateMatch[1]) : new Date().toISOString();
 
-    // Description (masked before storage)
-    var descMatch = body.match(/Keterangan\s*[:]\s*([^\r\n]+)/i);
-    var description = maskSensitiveText(descMatch ? descMatch[1].trim() : 'Transaksi BRI', 200);
-    // Milestone 3.5.4-C: DEBIT with explicit QRIS / bayar / merchant payment context
+    // Merchant and Description extraction
+    var merchantMatch = body.match(/(?:Nama\s*Merchant|Merchant)\s*[:]\s*([^\r\n]+)/i);
+    var rawMerchant = merchantMatch ? merchantMatch[1].trim() : '';
+    if (!rawMerchant) {
+      var merchantAbove = extractLabelAboveValueField(body, 'Nama Merchant', ['NMID', 'PAN', 'Nomor Referensi', 'Nominal']);
+      if (merchantAbove) rawMerchant = merchantAbove.trim();
+    }
+
+    var descMatch = body.match(/(?:Keterangan\s*\/\s*Berita|Keterangan|Berita)\s*[:]\s*([^\r\n]+)/i);
+    var rawDesc = descMatch ? descMatch[1].trim() : '';
+
+    var description;
+    if (rawDesc) {
+      description = maskSensitiveText(rawDesc, 200);
+    } else if (rawMerchant) {
+      description = maskSensitiveText(isQrisPurchase ? ('QRIS Bayar ' + rawMerchant) : rawMerchant, 200);
+    } else if (isQrisPurchase) {
+      description = 'QRIS Bayar';
+    } else {
+      description = 'Transaksi BRI';
+    }
+
+    // Milestone 3.5.4-C & Sprint 2.1.3.11 / 2.1.3.20: DEBIT with explicit QRIS / purchase context
     // is a PURCHASE, not TRANSFER_OUT and never DONATION.
     var isPurchasePayment = txType === CONFIG.TRANSACTION_TYPE.DEBIT &&
-      /(qr\s?is|merchant\s*:|\bbayar\b|\bpembayaran\b)/i.test(description + ' ' + String(subject)) &&
-      !/donasi|donatur|infaq|infak|zakat|wakaf|sedekah|sumbangan|amal|beasiswa/i.test(description + ' ' + String(subject));
+      (isQrisPurchase || /(qr\s?is|merchant\s*:|\bbayar\b|\bpembayaran\b|\bpembelian\b)/i.test(description + ' ' + subjStr)) &&
+      !/donasi|donatur|infaq|infak|zakat|wakaf|sedekah|sumbangan|amal|beasiswa/i.test(description + ' ' + subjStr);
     var category = isPurchasePayment
       ? CONFIG.TRANSACTION_CATEGORY.PURCHASE
-      : classifyTransactionCategory(txType, description, subject);
+      : classifyTransactionCategory(txType, description, subjStr);
+
+    // Guard: QRIS purchase must NEVER be categorized as DONATION
+    if (isQrisPurchase && category === CONFIG.TRANSACTION_CATEGORY.DONATION) {
+      category = CONFIG.TRANSACTION_CATEGORY.PURCHASE;
+    }
+
     var maskedAcc = maskAccountNumber('BRI', rawAcc);
 
     // Ref number
-    var refMatch = body.match(/No\.?\s*Ref(?:erensi)?\s*[:]\s*([^\r\n]+)/i);
+    var refMatch = body.match(/(?:No\.?\s*Ref(?:erensi)?|Nomor\s*Referensi|ID\s*Transaksi)\s*[:]\s*([^\r\n]+)/i);
     var refId = refMatch ? refMatch[1].trim() : null;
 
     if (amount <= 0) {

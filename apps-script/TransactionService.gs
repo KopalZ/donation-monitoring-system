@@ -156,6 +156,15 @@ var TransactionService = (function() {
 
     if (invalidExplicitCategory) {
       normCategory = CONFIG.TRANSACTION_CATEGORY.UNCATEGORIZED;
+    } else if (normType === CONFIG.TRANSACTION_TYPE.DEBIT && normCategory === CONFIG.TRANSACTION_CATEGORY.DONATION) {
+      // DEBIT must never be categorized as DONATION
+      normCategory = classifyTransactionCategory(normType, safeDescription, rawTx.subject || '');
+    } else if (source === CONFIG.TRANSACTION_SOURCE.GMAIL_AUTO) {
+      // Sprint 3.3.3.5: Unreconciled GMAIL_AUTO CREDIT must stay TRANSFER_IN (or non-donation category)
+      // even if subject/description contains donation keywords or parser hints.
+      if (normCategory === CONFIG.TRANSACTION_CATEGORY.DONATION && !String(rawTx.matched_payment_id || '').trim()) {
+        normCategory = CONFIG.TRANSACTION_CATEGORY.TRANSFER_IN;
+      }
     } else if (!explicitCategory && normType === CONFIG.TRANSACTION_TYPE.CREDIT &&
         (source === CONFIG.TRANSACTION_SOURCE.WEBHOOK_SIMULATION ||
          source === CONFIG.TRANSACTION_SOURCE.MANUAL_INPUT)) {
@@ -232,7 +241,8 @@ var TransactionService = (function() {
         ? CONFIG.VERIFICATION_STATUS.NEEDS_REVIEW
         : (rawTx.verification_status || CONFIG.VERIFICATION_STATUS.UNVERIFIED),
       processing_status: CONFIG.PROCESSING_STATUS.PROCESSED,
-      source_message_id: rawTx.source_message_id || ''
+      source_message_id: rawTx.source_message_id || '',
+      matched_payment_id: rawTx.matched_payment_id ? String(rawTx.matched_payment_id).trim() : ''
     };
 
     // Save to Google Sheets
